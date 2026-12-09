@@ -31,6 +31,9 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   'current',
 ]);
 
+/** 可重复的取值开关：`--scope a --scope b` 等价于 `--scope a,b`。 */
+const REPEATABLE_FLAGS: ReadonlySet<string> = new Set(['scope']);
+
 export interface ParsedArgs {
   readonly command: string | null;
   readonly flags: Readonly<Record<string, string | boolean>>;
@@ -55,7 +58,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       const body = token.slice(2);
       const equals = body.indexOf('=');
       if (equals !== -1) {
-        flags[body.slice(0, equals)] = body.slice(equals + 1);
+        assignFlag(flags, body.slice(0, equals), body.slice(equals + 1));
         continue;
       }
       if (BOOLEAN_FLAGS.has(body)) {
@@ -67,7 +70,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         flags[body] = true;
         continue;
       }
-      flags[body] = next;
+      assignFlag(flags, body, next);
       index += 1;
       continue;
     }
@@ -94,21 +97,44 @@ function boolFlag(flags: ParsedArgs['flags'], name: string): boolean {
 const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（零 LLM / 零门禁）
 
 用量:
-  code-scada dev    [--root <dir>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-  code-scada diff   <base> [head] [--root <dir>] [--json] [--include-tests]
+  code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+  code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--include-tests]
   code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>]
-  code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>]
+  code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>] [--scope <dir>]
   code-scada mcp    [--root <dir>]
 
 说明:
   dev     监听工作区并起本地 HTTP/WS 服务；--mcp 时只跑 MCP(stdio)
   diff    对比两个 Git ref（head 省略时与当前工作区）
   report  上报一条意图，服务端自动绑定当刻结构异变
+
+  大仓用法: --root 指向项目根（保住 tsconfig 的 paths），--scope 限定子树
+            --tsconfig 显式指定配置；都不给时会从 --root 逐级向上查找最近的 tsconfig.json
   export  导出 Journal 存档（--current 导出当刻异变）
   mcp     以 MCP stdio 服务运行（stdout 只输出 JSON-RPC 帧）
 
 退出码: 0 成功 / 2 用法错 / 1 内部故障。架构告警**永不**影响退出码。
 `;
+
+function assignFlag(flags: Record<string, string | boolean>, name: string, value: string): void {
+  if (!REPEATABLE_FLAGS.has(name)) {
+    flags[name] = value;
+    return;
+  }
+  const previous = flags[name];
+  flags[name] = typeof previous === 'string' && previous !== '' ? `${previous},${value}` : value;
+}
+
+/** 子树聚焦参数：`--scope a,b --scope c` 都支持，返回去空后的列表。 */
+function scopeFlag(flags: ParsedArgs['flags']): readonly string[] {
+  const raw = flags['scope'];
+  const text = typeof raw === 'string' ? raw : '';
+  if (text.trim() === '') return [];
+  return text
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
 
 function parsePort(flags: ParsedArgs['flags']): number {
   const raw = stringFlag(flags, 'port');
@@ -170,6 +196,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
   const root = rootCheck.root;
   const includeTests = boolFlag(flags, 'include-tests') ? true : null;
   const configPath = stringFlag(flags, 'config');
+  const scope = scopeFlag(flags);
+  const tsconfigPath = stringFlag(flags, 'tsconfig');
 
   try {
     switch (command) {
@@ -178,6 +206,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
         const mcp = command === 'mcp' || boolFlag(flags, 'mcp');
         return await runDev({
           root,
+          scope,
+          tsconfigPath,
           port: parsePort(flags),
           includeTests,
           configPath,
@@ -196,6 +226,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
         }
         return await runDiff({
           root,
+          scope,
+          tsconfigPath,
           base,
           head: positional[1] ?? 'workspace',
           includeTests,
@@ -215,6 +247,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
         }
         return await runReport({
           root,
+          scope,
+          tsconfigPath,
           url: stringFlag(flags, 'url'),
           port: parsePort(flags),
           feature,
@@ -241,6 +275,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           current: boolFlag(flags, 'current'),
           includeTests,
           configPath,
+          scope,
+          tsconfigPath,
           logger,
         });
       }

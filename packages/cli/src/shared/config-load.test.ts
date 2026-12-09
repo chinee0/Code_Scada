@@ -1,14 +1,16 @@
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { resolveModuleSpecifier } from '@code-scada/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   ConfigFileError,
   configFromText,
   loadConfig,
+  findUpTsconfig,
   loadPathMapping,
   parseScadaYaml,
   parseTsconfigText,
@@ -133,6 +135,165 @@ describe('配置加载 · tsconfig 别名', () => {
     const root = mkdtempSync(join(tmpdir(), 'scada-tsconfig-'));
     try {
       expect(loadPathMapping(root)).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('tsconfig 定位与路径重基', () => {
+  function makeRepo(): string {
+    const root = mkdtempSync(join(tmpdir(), 'scada-tsconfig-'));
+    writeFileSync(
+      join(root, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+    );
+    mkdirSync(join(root, 'src', 'features', 'flow2', 'core'), { recursive: true });
+    writeFileSync(join(root, 'src', 'features', 'flow2', 'core', 'a.ts'), 'export const a = 1;\n');
+    return root;
+  }
+
+  it('从子目录向上找到仓根 tsconfig，并算出 stripPrefix', () => {
+    const root = makeRepo();
+    try {
+      const sub = join(root, 'src', 'features', 'flow2');
+      expect(findUpTsconfig(sub)).toBe(join(root, 'tsconfig.json'));
+      const mapping = loadPathMapping(sub);
+      expect(mapping).not.toBeNull();
+      expect(mapping?.paths['@/*']).toEqual(['src/*']);
+      expect(mapping?.stripPrefix).toBe('src/features/flow2');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--root 指向仓根时没有 stripPrefix（全仓模式行为不变）', () => {
+    const root = makeRepo();
+    try {
+      const mapping = loadPathMapping(root);
+      expect(mapping?.stripPrefix).toBeUndefined();
+      expect(mapping?.baseUrl).toBe('');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--tsconfig 显式指定时优先于向上查找', () => {
+    const root = makeRepo();
+    try {
+      const other = join(root, 'alt-tsconfig.json');
+      writeFileSync(
+        other,
+        JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '~/*': ['lib/*'] } } }),
+      );
+      const mapping = loadPathMapping(root, other);
+      expect(mapping?.paths['~/*']).toEqual(['lib/*']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('extends 继承：自身没写 paths 时取父配置', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-extends-'));
+    try {
+      writeFileSync(
+        join(root, 'tsconfig.base.json'),
+        JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+      );
+      mkdirSync(join(root, 'pkg'), { recursive: true });
+      writeFileSync(join(root, 'pkg', 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.base.json' }));
+      const mapping = loadPathMapping(join(root, 'pkg'));
+      expect(mapping?.paths['@/*']).toEqual(['src/*']);
+      // 父配置在上一层：baseUrl 要表达成相对子目录的 '..'
+      expect(mapping?.baseUrl).toBe('..');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('显式 --tsconfig 不存在时抛出 ConfigFileError', () => {
+    const root = makeRepo();
+    try {
+      expect(() => loadPathMapping(root, join(root, 'missing-tsconfig.json'))).toThrow(ConfigFileError);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('extends 省略 .json 后缀时仍能继承父配置', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-extends-noext-'));
+    try {
+      writeFileSync(
+        join(root, 'tsconfig.base.json'),
+        JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+      );
+      mkdirSync(join(root, 'pkg'), { recursive: true });
+      writeFileSync(join(root, 'pkg', 'tsconfig.json'), JSON.stringify({ extends: '../tsconfig.base' }));
+      const mapping = loadPathMapping(join(root, 'pkg'));
+      expect(mapping?.paths['@/*']).toEqual(['src/*']);
+      expect(mapping?.baseUrl).toBe('..');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--tsconfig 指向 root 内子目录（含 baseUrl）时省略 stripPrefix 并端到端解析别名', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-sub-tsconfig-'));
+    try {
+      const appDir = join(root, 'packages', 'app');
+      mkdirSync(join(appDir, 'src'), { recursive: true });
+      const appTsconfig = join(appDir, 'tsconfig.json');
+      writeFileSync(
+        appTsconfig,
+        JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+      );
+      const mapping = loadPathMapping(root, appTsconfig);
+      expect(mapping).not.toBeNull();
+      expect(mapping?.stripPrefix).toBeUndefined();
+      expect(mapping?.baseUrl).toBe('packages/app');
+
+      const resolved = resolveModuleSpecifier(
+        '@/foo',
+        'packages/app/src/main.ts',
+        new Set(['packages/app/src/main.ts', 'packages/app/src/foo.ts']),
+        mapping,
+      );
+      expect(resolved).toEqual({
+        to: 'packages/app/src/foo.ts',
+        targetKind: 'internal',
+        confidence: 'certain',
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--tsconfig 指向 root 内子目录（无 baseUrl）时重基 paths 且保持 baseUrl 为 null', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-sub-tsconfig-nobase-'));
+    try {
+      const appDir = join(root, 'packages', 'app');
+      mkdirSync(join(appDir, 'src'), { recursive: true });
+      const appTsconfig = join(appDir, 'tsconfig.json');
+      writeFileSync(
+        appTsconfig,
+        JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+      );
+      const mapping = loadPathMapping(root, appTsconfig);
+      expect(mapping).not.toBeNull();
+      expect(mapping?.stripPrefix).toBeUndefined();
+      expect(mapping?.baseUrl).toBeNull();
+
+      const resolved = resolveModuleSpecifier(
+        '@/foo',
+        'packages/app/src/main.ts',
+        new Set(['packages/app/src/main.ts', 'packages/app/src/foo.ts']),
+        mapping,
+      );
+      expect(resolved).toEqual({
+        to: 'packages/app/src/foo.ts',
+        targetKind: 'internal',
+        confidence: 'certain',
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -117,12 +117,19 @@ export interface ApiState {
   readonly observedAtMs: number;
   readonly git: ApiGitStatus;
   readonly configSource: string | null;
-  readonly sampling: { readonly includeTests: boolean; readonly exclude: readonly string[] };
+  readonly sampling: {
+    readonly includeTests: boolean;
+    readonly exclude: readonly string[];
+    /** 子树聚焦前缀（`--scope` / `sampling.include`）。 */
+    readonly include?: readonly string[];
+  };
   readonly snapshot: ApiSnapshot;
   readonly projection: ApiProjection;
   readonly alerts: readonly ApiAlert[];
   readonly delta: ApiDelta;
   readonly baseline: { readonly label: { kind: string; ref?: string }; readonly sha: string | null };
+  /** 采样/解析层面的可操作提示（如"疑似路径别名未加载"）。 */
+  readonly diagnostics?: readonly string[];
 }
 
 export interface ApiRefEntry {

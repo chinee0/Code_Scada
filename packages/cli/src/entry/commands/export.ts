@@ -19,6 +19,10 @@ export interface ExportOptions {
   readonly current: boolean;
   readonly includeTests: boolean | null;
   readonly configPath: string | null;
+  /** 子树聚焦（--scope），与 scada.yaml 的 sampling.include 取并集。 */
+  readonly scope: readonly string[];
+  /** 显式 tsconfig（--tsconfig）；null 表示从 root 逐级向上查找。 */
+  readonly tsconfigPath: string | null;
   readonly logger: Logger;
 }
 
@@ -43,6 +47,8 @@ export async function runExport(options: ExportOptions): Promise<number> {
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
+    scope: options.scope,
+    tsconfigPath: options.tsconfigPath,
     logger: options.logger,
   });
   const report = runtime.exportReport({ format: options.format, scope: 'current' });

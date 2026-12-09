@@ -289,3 +289,76 @@ describe('AlertEngine · 稳态观测', () => {
     expect(alerts).toEqual([]);
   });
 });
+
+describe('AlertEngine · 哨兵层不参与层间环', () => {
+  const FILES = {
+    'src/feat/a.ts': "import { base } from '../shared/base';",
+    'src/feat/b.ts': "import { a } from './a';",
+    'src/other/entry.ts': "import { b } from '../feat/b';",
+    'src/shared/base.ts': 'export const base = 1;',
+  };
+
+  it('_unlayered → feat → _unlayered 不报 layerCycle（混仓假红）', () => {
+    const alerts = evaluate(FILES, {
+      layers: { feat: ['src/feat/'] },
+      rules: { noCycles: true },
+      ...QUIET,
+    });
+    expect(alerts.filter((alert) => alert.rule === 'layerCycle')).toEqual([]);
+    // 未归层边仍然是 amber 提示（那是实话：还有别处没分层）
+    expect(alerts.some((alert) => alert.rule === 'unlayeredEdge')).toBe(true);
+  });
+
+  it('真实业务层环 a → b → a 照常亮红灯', () => {
+    const alerts = evaluate(
+      {
+        'src/a/x.ts': "import { y } from '../b/y';",
+        'src/b/y.ts': "import { x } from '../a/x';",
+      },
+      { layers: { a: ['src/a/'], b: ['src/b/'] }, rules: { noCycles: true }, ...QUIET },
+    );
+    const cycles = alerts.filter((alert) => alert.rule === 'layerCycle');
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0]?.severity).toBe('red');
+    expect([...(cycles[0]?.members ?? [])].sort()).toEqual(['a', 'b']);
+  });
+
+  it('文件级环不受哨兵过滤影响（fileCycle 照常报）', () => {
+    const alerts = evaluate(
+      {
+        'src/feat/p.ts': "import { q } from './q';",
+        'src/feat/q.ts': "import { p } from './p';",
+      },
+      { layers: { feat: ['src/feat/'] }, rules: { noCycles: true }, ...QUIET },
+    );
+    const fileCycles = alerts.filter((alert) => alert.rule === 'fileCycle');
+    expect(fileCycles).toHaveLength(1);
+  });
+});
+
+describe('AlertEngine · largeFile 文案与排序', () => {
+  const big = (lines: number): string => 'const x = 1;\n'.repeat(lines);
+  const FILES = {
+    'src/small.ts': 'export const s = 1;',
+    'src/mid-big.ts': big(420),
+    'src/huge.ts': big(900),
+    'src/just-over.ts': big(401),
+  };
+  const CONFIG = { steadyState: { enabled: true, largeFileLoc: 400 } };
+
+  it('文案带文件名，且 loc 字段可用于排序', () => {
+    const alerts = evaluate(FILES, CONFIG).filter((alert) => alert.rule === 'largeFile');
+    expect(alerts).toHaveLength(3);
+    expect(alerts.map((alert) => alert.from)).toContain('src/huge.ts');
+    const huge = alerts.find((alert) => alert.from === 'src/huge.ts');
+    expect(huge?.message).toContain('huge.ts');
+    expect(huge?.loc).toBeGreaterThan(800);
+  });
+
+  it('按行数降序：最大的排最前', () => {
+    const alerts = evaluate(FILES, CONFIG).filter((alert) => alert.rule === 'largeFile');
+    const locs = alerts.map((alert) => alert.loc ?? 0);
+    expect(locs).toEqual([...locs].sort((a, b) => b - a));
+    expect(alerts[0]?.from).toBe('src/huge.ts');
+  });
+});

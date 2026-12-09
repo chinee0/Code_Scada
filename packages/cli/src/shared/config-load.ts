@@ -5,8 +5,8 @@
  * core 只吃普通对象，因此同一份逻辑既能用于工作区文件，也能用于 `git show` 取出的历史文本。
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { resolveConfig } from '@code-scada/core';
 import type { PathMapping, ResolvedConfig, ScadaConfigInput } from '@code-scada/core';
@@ -119,9 +119,16 @@ function readSampling(raw: Record<string, unknown> | null): SamplingOptions {
       throw new ConfigFileError('sampling.exclude 必须是字符串数组');
     }
   }
+  const include = record['include'];
+  if (include !== undefined) {
+    if (!Array.isArray(include) || include.some((item) => typeof item !== 'string')) {
+      throw new ConfigFileError('sampling.include 必须是字符串数组');
+    }
+  }
   return {
     includeTests: includeTests === true,
     exclude: (exclude as string[] | undefined) ?? [],
+    include: (include as string[] | undefined) ?? [],
   };
 }
 
@@ -201,9 +208,154 @@ export function parseTsconfigText(text: string, tsconfigDirRel = '.'): PathMappi
   return { baseUrl, paths };
 }
 
+function isExistingFile(path: string): boolean {
+  return existsSync(path) && statSync(path).isFile();
+}
+
 /** 从工作区读 tsconfig 映射；没有则返回 null（相对路径照常解析）。 */
-export function loadPathMapping(root: string): PathMapping | null {
-  const candidate = join(root, 'tsconfig.json');
-  if (!existsSync(candidate)) return null;
-  return parseTsconfigText(readFileSync(candidate, 'utf8'), '.');
+export function loadPathMapping(root: string, explicitTsconfig: string | null = null): PathMapping | null {
+  const explicit = explicitTsconfig !== null && explicitTsconfig.trim() !== '' ? explicitTsconfig : null;
+  const tsconfigPath =
+    explicit !== null
+      ? isAbsolute(explicit)
+        ? explicit
+        : resolve(explicit)
+      : findUpTsconfig(root);
+  if (tsconfigPath === null || !isExistingFile(tsconfigPath)) {
+    if (explicit !== null) {
+      throw new ConfigFileError(`指定的 tsconfig 不存在: ${explicit}`);
+    }
+    return null;
+  }
+
+  const tsconfigDir = dirname(tsconfigPath);
+  const own = readRawTsconfig(readFileSync(tsconfigPath, 'utf8'));
+
+  let anchorDir = tsconfigDir;
+  let baseUrlRaw = own.baseUrl;
+  let paths = own.paths;
+
+  // 单层 `extends`：自身没写 baseUrl/paths 时继承父配置。
+  // 只支持单层是刻意的——多层继承的真实收益极低，而解析歧义会直接变成错误连线。
+  if (baseUrlRaw === null && Object.keys(paths).length === 0 && own.extendsRel !== null) {
+    const candidate = resolve(tsconfigDir, own.extendsRel);
+    const parentPath = isExistingFile(candidate)
+      ? candidate
+      : isExistingFile(`${candidate}.json`)
+        ? `${candidate}.json`
+        : null;
+    if (parentPath !== null) {
+      const parent = readRawTsconfig(readFileSync(parentPath, 'utf8'));
+      paths = parent.paths;
+      baseUrlRaw = parent.baseUrl;
+      anchorDir = dirname(parentPath);
+    }
+  }
+
+  if (baseUrlRaw === null && Object.keys(paths).length === 0) return null;
+
+  const resolvedRoot = resolve(root);
+  const rawStrip = toPosix(relative(tsconfigDir, resolvedRoot)).replace(/\/+$/, '');
+  const rootOutsideTsconfig =
+    rawStrip === '..' ||
+    rawStrip.startsWith('../') ||
+    isAbsolute(rawStrip) ||
+    /^[A-Za-z]:\//.test(rawStrip);
+
+  if (!rootOutsideTsconfig) {
+    // baseUrl 统一表达成"相对 tsconfig 目录"——core 只认这个坐标系。
+    let baseUrl: string | null = null;
+    if (baseUrlRaw !== null) {
+      const absolute = resolve(anchorDir, baseUrlRaw);
+      const rel = toPosix(relative(tsconfigDir, absolute)).replace(/\/+$/, '');
+      baseUrl = rel === '.' ? '' : rel;
+    }
+
+    // 采样根在 tsconfig 目录之下时，paths 展开出的目标要先剥掉这段前缀。
+    return {
+      baseUrl,
+      paths,
+      ...(rawStrip === '' || rawStrip === '.' ? {} : { stripPrefix: rawStrip }),
+    };
+  }
+
+  // `--tsconfig` 位于 `root` 子目录或兄弟目录时：禁用 `stripPrefix`，改以 `root` 为原点重基。
+  let baseUrl: string | null = null;
+  if (baseUrlRaw !== null) {
+    const absolute = resolve(anchorDir, baseUrlRaw);
+    const rel = toPosix(relative(resolvedRoot, absolute)).replace(/\/+$/, '');
+    baseUrl = rel === '.' ? '' : rel;
+  } else {
+    const rebasedPaths: Record<string, string[]> = {};
+    for (const [key, targets] of Object.entries(paths)) {
+      rebasedPaths[key] = targets.map((target) =>
+        toPosix(relative(resolvedRoot, resolve(anchorDir, target))).replace(/\/+$/, ''),
+      );
+    }
+    paths = rebasedPaths;
+  }
+
+  return { baseUrl, paths };
+}
+
+/** `extends` 与编译器选项的原始读法（不做坐标系换算）。 */
+interface RawTsconfig {
+  readonly baseUrl: string | null;
+  readonly paths: Record<string, string[]>;
+  readonly extendsRel: string | null;
+}
+
+function readRawTsconfig(text: string): RawTsconfig {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonComments(stripBom(text)));
+  } catch {
+    throw new ConfigFileError('tsconfig.json 无法解析（不是合法 JSON/JSONC）');
+  }
+  const empty: RawTsconfig = { baseUrl: null, paths: {}, extendsRel: null };
+  if (parsed === null || typeof parsed !== 'object') return empty;
+
+  const record = parsed as Record<string, unknown>;
+  const rawExtends = record['extends'];
+  const extendsRel =
+    typeof rawExtends === 'string' && (rawExtends.startsWith('./') || rawExtends.startsWith('../'))
+      ? rawExtends
+      : null;
+
+  const compilerOptions = record['compilerOptions'];
+  if (compilerOptions === null || typeof compilerOptions !== 'object') {
+    return { baseUrl: null, paths: {}, extendsRel };
+  }
+  const options = compilerOptions as Record<string, unknown>;
+  const baseUrl = typeof options['baseUrl'] === 'string' ? options['baseUrl'] : null;
+
+  const paths: Record<string, string[]> = {};
+  const rawPaths = options['paths'];
+  if (rawPaths !== null && typeof rawPaths === 'object') {
+    for (const [key, value] of Object.entries(rawPaths as Record<string, unknown>)) {
+      if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+        paths[key] = value as string[];
+      }
+    }
+  }
+  return { baseUrl, paths, extendsRel };
+}
+
+/**
+ * 从 `root` 起逐级向上找最近的 `tsconfig.json`。
+ *
+ * 停止条件：某一层**有 `.git` 却没有 tsconfig** —— 再往上就是别的项目了，
+ * 继续往上找到别人家的 tsconfig 比找不到更糟（会把不相干的 paths 装进来）。
+ */
+export function findUpTsconfig(root: string): string | null {
+  let dir = resolve(root);
+  for (let depth = 0; depth < 32; depth += 1) {
+    const candidate = join(dir, 'tsconfig.json');
+    if (existsSync(candidate)) return candidate;
+    if (existsSync(join(dir, '.git'))) return null;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
 }

@@ -43,6 +43,29 @@ interface Stem {
   readonly suffix: string;
 }
 
+/**
+ * 把"相对 tsconfig 目录"的目标重基到"相对采样根"。
+ *
+ * 场景：`--root src/features/flow2`，而 `tsconfig.json` 在仓库根、`@/* -> ['src/*']`。
+ * `@/features/flow2/core/a` 展开成 `src/features/flow2/core/a`（相对 tsconfig 目录），
+ * 剥掉 `src/features/flow2/` 之后才是采样根里的 `core/a`。
+ *
+ * 不以 `stripPrefix` 开头的目标位于采样根之外：直接算外部，
+ * 既不误报 `maybe`，也不会在树上连出一根不存在的线。
+ */
+function rebaseToRoot(
+  target: string,
+  stripPrefix: string | undefined,
+): { readonly rel: string } | { readonly outside: true } {
+  const clean = target.replace(/^\.\//, '').replace(/\/+$/, '');
+  if (stripPrefix === undefined || stripPrefix === '') return { rel: clean };
+  if (clean === stripPrefix) return { rel: '' };
+  if (clean.startsWith(`${stripPrefix}/`)) {
+    return { rel: clean.slice(stripPrefix.length + 1) };
+  }
+  return { outside: true };
+}
+
 function stripScriptSuffix(base: string): Stem | null {
   for (const suffix of SCRIPT_SUFFIXES) {
     if (base.endsWith(suffix)) {
@@ -151,21 +174,30 @@ export function resolveModuleSpecifier(
   if (mapping !== null && Object.keys(mapping.paths).length > 0) {
     const targets = matchPaths(spec, mapping.paths);
     if (targets !== null && targets.length > 0) {
+      let insideFallback: string | null = null;
       for (const target of targets) {
         const base = mapping.baseUrl === null ? joinPosix(target) : joinPosix(mapping.baseUrl, target);
-        const hit = probe(base, fileSet);
+        const rebased = rebaseToRoot(base, mapping.stripPrefix);
+        if ('outside' in rebased) continue;
+        if (insideFallback === null) insideFallback = rebased.rel;
+        const hit = probe(rebased.rel, fileSet);
         if (hit !== null) return { to: hit, targetKind: 'internal', confidence: 'certain' };
       }
-      const firstTarget = targets[0] ?? '';
-      const fallback =
-        mapping.baseUrl === null ? joinPosix(firstTarget) : joinPosix(mapping.baseUrl, firstTarget);
-      return { to: fallback, targetKind: 'internal', confidence: 'maybe' };
+      // 所有候选都落在采样根之外 → 这是仓库里别处的文件，按外部处理。
+      if (insideFallback === null) {
+        return { to: spec, targetKind: 'external', confidence: 'certain' };
+      }
+      return { to: insideFallback, targetKind: 'internal', confidence: 'maybe' };
     }
   }
 
   // ③ baseUrl 直接寻址
   if (mapping !== null && mapping.baseUrl !== null) {
-    const hit = probe(joinPosix(mapping.baseUrl, spec), fileSet);
+    const rebased = rebaseToRoot(joinPosix(mapping.baseUrl, spec), mapping.stripPrefix);
+    if ('outside' in rebased) {
+      return { to: spec, targetKind: 'external', confidence: 'certain' };
+    }
+    const hit = probe(rebased.rel, fileSet);
     if (hit !== null) return { to: hit, targetKind: 'internal', confidence: 'certain' };
   }
 

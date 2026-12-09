@@ -20,6 +20,10 @@ export interface DevOptions {
   readonly port: number;
   readonly includeTests: boolean | null;
   readonly configPath: string | null;
+  /** 子树聚焦（--scope），与 scada.yaml 的 sampling.include 取并集。 */
+  readonly scope: readonly string[];
+  /** 显式 tsconfig（--tsconfig）；null 表示从 root 逐级向上查找。 */
+  readonly tsconfigPath: string | null;
   readonly open: boolean;
   readonly mcp: boolean;
   readonly logger: Logger;
@@ -51,6 +55,8 @@ export async function runDev(options: DevOptions): Promise<number> {
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
+    scope: options.scope,
+    tsconfigPath: options.tsconfigPath,
     logger: options.logger,
   });
 
@@ -67,6 +73,12 @@ export async function runDev(options: DevOptions): Promise<number> {
   });
 
   runtime.startWatching();
+
+  // 采样/解析层面的可操作提示（例如"疑似路径别名没加载"）：启动就该说清楚，
+  // 否则面板上一句"外部包 468 / 未解析 0"会让人误以为依赖树是完整的。
+  for (const diagnostic of runtime.state.diagnostics) {
+    options.logger.warn(diagnostic);
+  }
 
   const state = runtime.state;
   const gitLine =

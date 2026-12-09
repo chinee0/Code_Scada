@@ -436,3 +436,31 @@ button.danger:hover {
 .dim {
   color: var(--text-mute);
 }
+
+/* 告警条目：可点击跳转 + 按规则折叠 */
+.alert-list .alert-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+.alert-list .alert-link:hover {
+  color: var(--text);
+}
+.alert-group {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.alert-group:hover {
+  color: var(--text);
+}

@@ -18,14 +18,7 @@
  */
 
 import { SnapshotBuilder, diffSnapshots } from '@code-scada/core';
-import type {
-  Alert,
-  LayerProjection,
-  PathMapping,
-  RefLabel,
-  Snapshot,
-  StructuralDelta,
-} from '@code-scada/core';
+import type { Alert, LayerProjection, PathMapping, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
 
 import { detectGit } from '../drivers/git/repo.js';
 import type { GitStatus } from '../drivers/git/repo.js';
@@ -45,7 +38,7 @@ import { applyChangesTo, refreshTarget, resetBaselineTarget } from './change-pip
 import type { ChangeTarget } from './change-pipeline.js';
 import { appendIntent, exportReportFor } from './report-client.js';
 import type { ExportedReport } from './report-client.js';
-import { analyzeSnapshot, computeDiffFor, scanWorkspace } from './snapshot-loader.js';
+import { analyzeSnapshot, computeDiffFor, detectAliasDiagnostics, scanWorkspace } from './snapshot-loader.js';
 import type { RefDiff } from './snapshot-loader.js';
 import type { BaselineInfo, SessionOptions, SessionState, StateListener } from './session-contracts.js';
 import { createWatchCoordinator } from './watch-coordinator.js';
@@ -65,6 +58,8 @@ export class WorkspaceRuntime {
   private readonly editorScheme: string;
   private readonly includeTestsOverride: boolean | null;
   private readonly configPath: string | null;
+  private readonly scope: readonly string[];
+  private readonly tsconfigPath: string | null;
 
   private config!: LoadedConfig;
   private mapping: PathMapping | null = null;
@@ -85,6 +80,7 @@ export class WorkspaceRuntime {
   private baselineFingerprint = '';
 
   private delta!: StructuralDelta;
+  private diagnostics: readonly string[] = [];
   /** `.git/HEAD` + 目标 ref 的内容指纹。用它零成本判断"要不要真去问 git"。 */
   private lastGitToken: string | null = null;
   private watcher: WatchCoordinator | null = null;
@@ -96,6 +92,8 @@ export class WorkspaceRuntime {
     this.editorScheme = options.editorScheme ?? 'vscode';
     this.includeTestsOverride = options.includeTests ?? null;
     this.configPath = options.configPath ?? null;
+    this.scope = options.scope ?? [];
+    this.tsconfigPath = options.tsconfigPath ?? null;
     this.builder = new SnapshotBuilder();
   }
 
@@ -122,10 +120,13 @@ export class WorkspaceRuntime {
 
   private loadConfiguration(): void {
     this.config = loadConfig(this.root, this.configPath);
-    this.mapping = loadPathMapping(this.root);
+    // 路径映射按"向上找 + 显式指定"加载；子树模式下它会带回 stripPrefix 做重基。
+    this.mapping = loadPathMapping(this.root, this.tsconfigPath);
     this.sampling = {
       includeTests: this.includeTestsOverride ?? this.config.sampling.includeTests,
       exclude: this.config.sampling.exclude,
+      // CLI 的 --scope 与配置的 sampling.include 取并集（CLI 是显式覆盖，优先保留）。
+      include: [...new Set([...(this.config.sampling.include ?? []), ...this.scope])],
     };
     this.fingerprint = samplingFingerprint(this.sampling);
   }
@@ -211,6 +212,7 @@ export class WorkspaceRuntime {
     const derived = analyzeSnapshot(snapshot, this.config.resolved);
     this.projection = derived.projection;
     this.alerts = derived.alerts;
+    this.diagnostics = detectAliasDiagnostics({ snapshot, mapping: this.mapping, tsconfigExplicit: this.tsconfigPath !== null });
   }
 
   private derive(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
@@ -351,6 +353,7 @@ export class WorkspaceRuntime {
       alerts: this.alerts,
       delta: this.delta,
       baseline: { label: this.baselineLabel, sha: this.baselineSha },
+      diagnostics: this.diagnostics,
     };
   }
 

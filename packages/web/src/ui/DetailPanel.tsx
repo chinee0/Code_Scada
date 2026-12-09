@@ -1,4 +1,13 @@
-/** 右侧面板：L1/L2 概览 + L3 文件详情 + 编辑器跳转。 */
+/**
+ * 右侧面板：L1/L2 概览 + L3 文件详情 + 编辑器跳转。
+ *
+ * 告警区按 ISA-101 的口径组织：
+ * - **红灯永远置顶且全部展开**——"不允许"比"偏胖"重要，绝不能被几十条 amber 截断淹没；
+ * - amber 按规则分组折叠（`largeFile · 41 条`），默认收起，点开才展开；
+ * - 任何指向工作区文件的告警都能一键跳到 L3 详情（再点一次就能进编辑器）。
+ */
+
+import { useState } from 'react';
 
 import type { ApiAlert, ApiState } from '../drivers/api-types';
 import type { HostBridge } from '../drivers/host-bridge';
@@ -13,15 +22,117 @@ interface DetailPanelProps {
   readonly onOpenFile: (layer: string, path: string) => void;
 }
 
-function AlertItem({ alert }: { readonly alert: ApiAlert }) {
+const AMBER_PREVIEW = 50;
+
+function AlertItem({
+  alert,
+  state,
+  onOpenFile,
+}: {
+  readonly alert: ApiAlert;
+  readonly state: ApiState;
+  readonly onOpenFile: (layer: string, path: string) => void;
+}) {
   const where = alert.line === null ? alert.from : `${alert.from}:${alert.line}`;
+  const layer = state.projection.fileLayer[alert.from];
   return (
     <li className={alert.severity}>
-      {alert.message}
+      {layer === undefined ? (
+        alert.message
+      ) : (
+        <button
+          type="button"
+          className="alert-link"
+          title="跳到该文件的 L3 详情"
+          onClick={() => onOpenFile(layer, alert.from)}
+        >
+          {alert.message}
+        </button>
+      )}
       <span className="where">
         {alert.rule} · {where}
       </span>
     </li>
+  );
+}
+
+/** 红灯全展示；amber 按规则折叠。 */
+function AlertSection({
+  state,
+  onOpenFile,
+}: {
+  readonly state: ApiState;
+  readonly onOpenFile: (layer: string, path: string) => void;
+}) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+
+  const red = state.alerts.filter((alert) => alert.severity === 'red');
+  const amber = state.alerts.filter((alert) => alert.severity === 'amber');
+
+  const groups = new Map<string, ApiAlert[]>();
+  for (const alert of amber) {
+    const bucket = groups.get(alert.rule);
+    if (bucket === undefined) groups.set(alert.rule, [alert]);
+    else bucket.push(alert);
+  }
+  const orderedGroups = [...groups.entries()].sort(
+    (a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1),
+  );
+
+  const toggle = (rule: string): void => {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(rule)) next.delete(rule);
+      else next.add(rule);
+      return next;
+    });
+  };
+
+  if (state.alerts.length === 0) {
+    return <p className="empty">没有告警。正常态保持静默就是设计目标。</p>;
+  }
+
+  return (
+    <>
+      {red.length > 0 ? (
+        <ul className="alert-list">
+          {red.map((alert, index) => (
+            <AlertItem
+              key={`red-${alert.rule}-${alert.from}-${String(index)}`}
+              alert={alert}
+              state={state}
+              onOpenFile={onOpenFile}
+            />
+          ))}
+        </ul>
+      ) : null}
+
+      {orderedGroups.map(([rule, items]) => {
+        const open = expanded.has(rule);
+        return (
+          <div key={rule}>
+            <button type="button" className="alert-group" onClick={() => toggle(rule)}>
+              {open ? '▾' : '▸'} {rule} · {items.length} 条
+            </button>
+            {open ? (
+              <ul className="alert-list">
+                {items.slice(0, AMBER_PREVIEW).map((alert, index) => (
+                  <AlertItem
+                    key={`amber-${rule}-${alert.from}-${String(index)}`}
+                    alert={alert}
+                    state={state}
+                    onOpenFile={onOpenFile}
+                  />
+                ))}
+              </ul>
+            ) : null}
+            {open && items.length > AMBER_PREVIEW ? (
+              <p className="empty">还有 {items.length - AMBER_PREVIEW} 条未展示。</p>
+            ) : null}
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -35,10 +146,12 @@ function Overview({
   readonly onOpenFile: (layer: string, path: string) => void;
 }) {
   const { delta } = state;
+  // 说清楚"大屏上的异变是相对谁算的"：有 Git 时是 HEAD，不是某个历史提交。
+  const baselineLabel = state.baseline.label;
   const baseline =
-    state.baseline.label.kind === 'git'
-      ? `Git ${(state.baseline.label.ref ?? '').slice(0, 7)}`
-      : '启动时刻快照';
+    baselineLabel.kind === 'git'
+      ? `HEAD (${(baselineLabel.ref ?? '').slice(0, 7)}) → 当前工作区`
+      : '启动时刻快照 → 当前工作区';
 
   const changedFiles = [...delta.files.added, ...delta.files.changed];
 
@@ -48,9 +161,32 @@ function Overview({
     unresolved: state.snapshot.edges.filter((edge) => edge.confidence === 'maybe').length,
     typeOnly: state.snapshot.edges.filter((edge) => edge.typeOnly).length,
   };
+  const redCount = state.alerts.filter((alert) => alert.severity === 'red').length;
 
   return (
     <div className="body">
+      {(state.diagnostics ?? []).length > 0 ? (
+        <div
+          className="diagnostics"
+          style={{
+            border: '1px solid var(--amber, #f59e0b)',
+            background: 'rgba(245, 158, 11, 0.1)',
+            borderRadius: 4,
+            padding: '8px 10px',
+            marginBottom: 10,
+            fontSize: 12,
+            lineHeight: 1.5,
+            color: '#fcd34d',
+          }}
+        >
+          {(state.diagnostics ?? []).map((text) => (
+            <p key={text} style={{ margin: 0 }}>
+              ⚠ {text}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
       <dl className="kv">
         <dt>基线</dt>
         <dd>{baseline}</dd>
@@ -61,6 +197,9 @@ function Overview({
         <dt>采样</dt>
         <dd>
           {state.snapshot.files.length} 文件
+          {(state.sampling.include ?? []).length > 0
+            ? ` · 聚焦 ${(state.sampling.include ?? []).join(', ')}`
+            : ''}
           {state.sampling.includeTests ? ' · 含测试' : ''}
         </dd>
         <dt>边</dt>
@@ -94,16 +233,9 @@ function Overview({
 
       <h3 style={{ borderTop: '1px solid var(--border-soft)', marginTop: 8 }}>
         告警 {state.alerts.length} 条
+        {redCount > 0 ? <span style={{ color: '#ef4444' }}> · 红 {redCount}</span> : null}
       </h3>
-      {state.alerts.length === 0 ? (
-        <p className="empty">没有告警。正常态保持静默就是设计目标。</p>
-      ) : (
-        <ul className="alert-list">
-          {state.alerts.slice(0, 30).map((alert, index) => (
-            <AlertItem key={`${alert.rule}-${alert.from}-${String(index)}`} alert={alert} />
-          ))}
-        </ul>
-      )}
+      <AlertSection state={state} onOpenFile={onOpenFile} />
       <p className="empty" style={{ paddingLeft: 0 }}>
         在画布上点层钻入文件级子图，再点文件看详情。跳转编辑器由 HostBridge 负责（当前方案：
         {String(bridge.getLocalRoot !== undefined ? '浏览器 vscode://' : '')}）。
@@ -126,10 +258,7 @@ function FileDetail({
   const out = state.snapshot.edges.filter((edge) => edge.from === path);
   const inbound = state.snapshot.edges.filter((edge) => edge.to === path);
   const alerts = state.alerts.filter(
-    (alert) =>
-      alert.from === path ||
-      alert.to === path ||
-      (alert.members ?? []).includes(path),
+    (alert) => alert.from === path || alert.to === path || (alert.members ?? []).includes(path),
   );
 
   if (file === undefined) {
@@ -181,10 +310,16 @@ function FileDetail({
         <ul className="edge-list">
           {out.map((edge) => (
             <li key={`${edge.to}-${String(edge.line)}`}>
-              <span style={{ color: edge.targetKind === 'external' ? 'var(--text-mute)' : 'var(--text-dim)' }}>
+              <span
+                style={{
+                  color: edge.targetKind === 'external' ? 'var(--text-mute)' : 'var(--text-dim)',
+                }}
+              >
                 → {edge.to}
               </span>
-              {edge.typeOnly ? <span style={{ color: 'var(--text-mute)' }}>type-only</span> : null}
+              {edge.typeOnly ? (
+                <span style={{ color: 'var(--text-mute)' }}>type-only</span>
+              ) : null}
             </li>
           ))}
         </ul>
@@ -196,7 +331,12 @@ function FileDetail({
       ) : (
         <ul className="alert-list">
           {alerts.map((alert, index) => (
-            <AlertItem key={`${alert.rule}-${String(index)}`} alert={alert} />
+            <li key={`${alert.rule}-${String(index)}`} className={alert.severity}>
+              {alert.message}
+              <span className="where">
+                {alert.rule} · {alert.line === null ? alert.from : `${alert.from}:${alert.line}`}
+              </span>
+            </li>
           ))}
         </ul>
       )}

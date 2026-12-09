@@ -134,6 +134,8 @@ export interface Alert {
   readonly layerTo: string | null;
   readonly message: string;
   readonly members?: readonly string[];
+  /** 仅 `largeFile`：文件行数。**不进 alertKey**，只用于排序与展示。 */
+  readonly loc?: number;
   /** 仅 `fileKind`：违规声明的种类（稳定身份的一部分）。 */
   readonly declKind?: DeclKind;
   /** 仅 `fileKind`：违规声明的名字（稳定身份的一部分）。 */
@@ -275,6 +277,15 @@ export interface ResolvedConfig {
 
 /** 内存里的路径别名映射（从 `tsconfig.json` 解析而来，core 不读盘）。 */
 export interface PathMapping {
+  /** **相对 tsconfig 所在目录**的 baseUrl（该目录本身写作 `''`）。 */
   readonly baseUrl: string | null;
   readonly paths: Readonly<Record<string, readonly string[]>>;
+  /**
+   * 采样根相对 tsconfig 目录的路径（如 `src/features/flow2`）。
+   *
+   * 只在使用 `--root <子目录>`、而 tsconfig 位于上层仓根时出现：
+   * `paths` 展开出的目标以 tsconfig 目录为基准，需要先剥掉这段前缀才能落进采样根的坐标系。
+   * 不以它开头的目标属于采样根之外的仓库文件——直接算外部，别误报 maybe。
+   */
+  readonly stripPrefix?: string;
 }

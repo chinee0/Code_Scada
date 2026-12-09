@@ -53,7 +53,7 @@ describe('采样规则 · 默认排除面', () => {
   });
 
   it('裸名排除项也能匹配根下的单个文件（vitest.config.ts）', () => {
-    const options = { includeTests: false, exclude: ['vitest.config.ts'] };
+    const options = { includeTests: false, include: [], exclude: ['vitest.config.ts'] };
     expect(shouldSample('vitest.config.ts', options)).toBe(false);
     // 同名目录仍然被排除
     expect(shouldSample('vitest.config.ts/x.ts', options)).toBe(false);
@@ -69,14 +69,14 @@ describe('采样规则 · 默认排除面', () => {
   });
 
   it('--include-tests 等价开关打开后测试文件重新纳入', () => {
-    const options = { includeTests: true, exclude: [] };
+    const options = { includeTests: true, include: [], exclude: [] };
     expect(shouldSample('src/a.test.ts', options)).toBe(true);
     expect(shouldSample('src/__tests__/a.ts', options)).toBe(true);
     expect(shouldSample('node_modules/a.ts', options)).toBe(false);
   });
 
   it('额外 exclude 支持目录名与路径前缀', () => {
-    const options = { includeTests: false, exclude: ['generated', 'src/legacy/deep'] };
+    const options = { includeTests: false, include: [], exclude: ['generated', 'src/legacy/deep'] };
     expect(shouldSample('generated/a.ts', options)).toBe(false);
     expect(shouldSample('src/generated/a.ts', options)).toBe(false);
     expect(shouldSample('src/legacy/deep/a.ts', options)).toBe(false);
@@ -124,5 +124,39 @@ describe('采样规则 · 口径指纹', () => {
     expect(samplingFingerprint({ includeTests: false, exclude: ['a', 'b'] })).toBe(
       samplingFingerprint({ includeTests: false, exclude: ['b', 'a'] }),
     );
+  });
+});
+
+describe('采样 · 子树聚焦（include）', () => {
+  const options = { includeTests: false, exclude: [], include: ['src/features/flow2'] };
+
+  it('只保留匹配前缀的路径（按路径段，不是字符串前缀）', () => {
+    expect(shouldSample('src/features/flow2/a.ts', options)).toBe(true);
+    expect(shouldSample('src/features/flow2/deep/b.tsx', options)).toBe(true);
+    // 同前缀但不是同一段目录：不能被误收
+    expect(shouldSample('src/features/flow2-extra/a.ts', options)).toBe(false);
+    expect(shouldSample('src/other/a.ts', options)).toBe(false);
+  });
+
+  it('include 进采样指纹（否则同 commit 不同子树会串缓存）', () => {
+    const a = samplingFingerprint({ includeTests: false, exclude: [], include: ['src/a'] });
+    const b = samplingFingerprint({ includeTests: false, exclude: [], include: ['src/b'] });
+    const none = samplingFingerprint({ includeTests: false, exclude: [], include: [] });
+    expect(a).not.toBe(b);
+    expect(a).not.toBe(none);
+  });
+
+  it('collectWorkspaceFiles 只收子树内的文件', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-scope-'));
+    try {
+      mkdirSync(join(root, 'src', 'features', 'flow2'), { recursive: true });
+      mkdirSync(join(root, 'src', 'other'), { recursive: true });
+      writeFileSync(join(root, 'src', 'features', 'flow2', 'a.ts'), 'export const a = 1;\n');
+      writeFileSync(join(root, 'src', 'other', 'b.ts'), 'export const b = 1;\n');
+      const files = [...collectWorkspaceFiles(root, options).keys()];
+      expect(files).toEqual(['src/features/flow2/a.ts']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

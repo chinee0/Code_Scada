@@ -251,3 +251,32 @@ export function analyzeSnapshot(
   const projection = projectLayers(snapshot, config);
   return { projection, alerts: evaluateAlerts({ snapshot, projection, config }) };
 }
+
+/**
+ * 采样/解析层面的可操作提示。
+ *
+ * 最典型的一种：没有加载到 tsconfig 的 `paths`，而仓库里到处是 `@/...`。
+ * 此时这些边会被算成"外部包"，面板上"外部包 468 / 未解析 0"看着一片祥和，
+ * 实际整棵依赖树都断了——必须把这层误解明确说出来。
+ */
+export function detectAliasDiagnostics(input: {
+  readonly snapshot: Snapshot;
+  readonly mapping: PathMapping | null;
+  readonly tsconfigExplicit: boolean;
+}): readonly string[] {
+  const hasPaths =
+    input.mapping !== null && Object.keys(input.mapping.paths).length > 0;
+  if (hasPaths) return [];
+
+  const aliasLike = input.snapshot.edges.filter(
+    (edge) => edge.targetKind === 'external' && /^(@\/|~\/|#\/)/.test(edge.to),
+  ).length;
+  if (aliasLike === 0) return [];
+
+  const hint = input.tsconfigExplicit
+    ? '建议检查 --tsconfig 指向的文件是否含 paths'
+    : '建议把 --root 指向项目根，或使用 --tsconfig';
+  return [
+    `未加载到 tsconfig 的 paths，检测到 ${aliasLike} 条 @/... 导入被按外部包处理（可能是路径别名；${hint}）`,
+  ];
+}

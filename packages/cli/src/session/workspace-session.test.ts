@@ -245,3 +245,74 @@ describe('运行期 · 意图通道', () => {
     expect(() => runtime.reportIntent(null)).toThrow(JournalError);
   });
 });
+
+describe('运行期 · 子树聚焦与诊断', () => {
+  let dir = '';
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'scada-scope-rt-'));
+    // .git 让 findUpTsconfig 停在本仓根，不去外面捡别人的 tsconfig
+    mkdirSync(join(dir, '.git'), { recursive: true });
+    mkdirSync(join(dir, 'src', 'features', 'flow2', 'core'), { recursive: true });
+    mkdirSync(join(dir, 'src', 'other'), { recursive: true });
+    writeFileSync(
+      join(dir, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+    );
+    writeFileSync(join(dir, 'src', 'shared-base.ts'), 'export const base = 1;\n');
+    writeFileSync(
+      join(dir, 'src', 'features', 'flow2', 'core', 'c.ts'),
+      'export const c = 3;\n',
+    );
+    writeFileSync(
+      join(dir, 'src', 'features', 'flow2', 'core', 'a.ts'),
+      "import { b } from './b';\nimport { c } from '@/features/flow2/core/c';\nexport const a = b + c;\n",
+    );
+    writeFileSync(
+      join(dir, 'src', 'features', 'flow2', 'core', 'b.ts'),
+      "import { base } from '@/shared-base';\nexport const b = base;\n",
+    );
+    writeFileSync(
+      join(dir, 'src', 'other', 'unrelated.ts'),
+      "import { base } from '@/shared-base';\nexport const u = base;\n",
+    );
+  });
+
+  afterEach(() => {
+    if (dir !== '') rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('--scope 只采样子树，但别名仍按仓根 tsconfig 解析', () => {
+    const runtime = WorkspaceRuntime.create({ root: dir, logger: silentLogger, scope: ['src/features/flow2'] });
+    const paths = runtime.state.snapshot.files.map((file) => file.path).sort();
+    expect(paths).toEqual([
+      'src/features/flow2/core/a.ts',
+      'src/features/flow2/core/b.ts',
+      'src/features/flow2/core/c.ts',
+    ]);
+
+    // ① 域内别名：@/features/flow2/core/c → 采样根里的 core/c.ts（certain/internal）
+    const aliasInScope = runtime.state.snapshot.edges.filter(
+      (edge) => edge.from === 'src/features/flow2/core/a.ts' && edge.to === 'src/features/flow2/core/c.ts',
+    );
+    expect(aliasInScope).toHaveLength(1);
+    expect(aliasInScope[0]?.confidence).toBe('certain');
+
+    // ② 域外别名：@/shared-base 在仓内但没被采样 → maybe（不是 external，也不是断线）
+    const aliasOutOfScope = runtime.state.snapshot.edges.filter(
+      (edge) => edge.from === 'src/features/flow2/core/b.ts' && edge.to.startsWith('src/shared-base'),
+    );
+    expect(aliasOutOfScope).toHaveLength(1);
+    expect(aliasOutOfScope[0]?.targetKind).toBe('internal');
+    expect(aliasOutOfScope[0]?.confidence).toBe('maybe');
+
+    expect(runtime.state.diagnostics).toEqual([]);
+  });
+
+  it('没有 tsconfig 时，@/... 外部边会给出可操作诊断', () => {
+    rmSync(join(dir, 'tsconfig.json'));
+    const runtime = WorkspaceRuntime.create({ root: dir, logger: silentLogger });
+    expect(runtime.state.diagnostics.join('')).toContain('tsconfig');
+    expect(runtime.state.diagnostics.join('')).toContain('@/...');
+  });
+});

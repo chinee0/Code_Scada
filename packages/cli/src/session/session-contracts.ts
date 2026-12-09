@@ -18,6 +18,10 @@ export interface SessionOptions {
   /** `null`/`undefined` 表示"跟随 scada.yaml"；true/false 表示被 `--include-tests` 之类强制。 */
   readonly includeTests?: boolean | null;
   readonly configPath?: string | null;
+  /** 子树聚焦：只采样这些相对前缀（`--scope`）。 */
+  readonly scope?: readonly string[];
+  /** 显式指定的 tsconfig 路径（`--tsconfig`）；null/undefined 时从 root 逐级向上查找。 */
+  readonly tsconfigPath?: string | null;
   readonly logger: Logger;
   readonly editorScheme?: string;
 }
@@ -40,6 +44,8 @@ export interface SessionState {
   readonly alerts: readonly Alert[];
   readonly delta: StructuralDelta;
   readonly baseline: BaselineInfo;
+  /** 采样/解析层面的可操作提示（如“疑似路径别名未加载”）。空数组表示一切正常。 */
+  readonly diagnostics: readonly string[];
 }
 
 export type StateListener = (state: SessionState) => void;

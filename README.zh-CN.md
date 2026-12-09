@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-269%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-290%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -51,11 +51,12 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 
 ## 核心能力
 
-- **毫秒级增量 DSP 采样**：基于 `ts.createSourceFile` 单文件解析与内存缓存，支持 `tsconfig` `baseUrl`/`paths`、NodeNext `.js`→`.ts` 映射、`export ... from` 重导出、以及 `import type` / 内联 `type` 精准判定；`const Foo = () => {}` 自动归类为 `function`，防止 `fileKinds` 漏报。
+- **毫秒级增量 DSP 采样**：基于 `ts.createSourceFile` 单文件解析与内存缓存，支持从 `--root` 逐级向上自动定位最近的 `tsconfig.json`（遇 `.git` 即停，避免串读外部项目）、`--tsconfig <path>` 显式指定、单层 `extends` 继承与采样根路径重基（`stripPrefix`）；支持 NodeNext `.js`→`.ts` 映射、`export ... from` 重导出、以及 `import type` / 内联 `type` 精准判定；`const Foo = () => {}` 自动归类为 `function`，防止 `fileKinds` 漏报。当缺少 `paths` 导致 `@/`、`~/`、`#/` 导入落入外部包时，会在 CLI 与大屏顶部输出可操作的**别名失配诊断**。
+- **大仓子树聚焦（`--scope`）**：千级文件 monorepo 中把 `--root` 留在项目根以完整保住 `tsconfig` `paths` 别名解析，再通过可重复/逗号分隔的 `--scope <dir>` 或配置中的 `sampling.include` 将采样剪枝到目标功能子树；同时哨兵层 `_unlayered` 与 `_root` 永不参与 `layerCycle` 判定，彻底消除局部配置下的混仓假环。
 - **ISA-101 异常驱动三级下钻**：
   - **L1 层间态势（默认首屏）**：正常层低对比度沉底，只有红灯、琥珀提示与本次异变高亮；采用 ELK `round-segments` 正交避障折线与端口错开排布。
   - **L2 子目录包裹块子图**：点击任意层展开内部目录包裹块（Compound Nodes）与层内依赖。
-  - **L3 文件详情与代码行跳转**：点选文件高亮直接上下游邻居并淡出无关节点（保持缩放视口不跳屏），在右侧查看顶层声明与依赖，点击通过解耦的 `HostBridge` 直跳 VS Code / Cursor / IDEA 的精确 `文件:行`。
+  - **L3 文件详情与代码行跳转**：点选文件高亮直接上下游邻居并淡出无关节点（保持缩放视口不跳屏），在右侧查看顶层声明与依赖，点击通过解耦的 `HostBridge` 直跳 VS Code / Cursor / IDEA 的精确 `文件:行`。右侧告警面板中红灯永远置顶全展开，琥珀提示按规则分组折叠，`largeFile` 告警带确切文件名并按行数降序排列，点击任意告警可直跳对应 L3 文件详情。
   - **全景文件图**：一键切换 **全景**，查看 `层 > 子目录 > 文件` 双层嵌套结构及跨层连线。
 - **双通道对照台（客观结构异变 vs. 主观意图）**：外部 Agent 或脚本通过 CLI / HTTP / MCP 上报 `{ feature, measures, notes?, actor? }`，服务端在收到请求的同一时刻抓取当前客观 `StructuralDelta`，绑定存入 `.scada/journal.jsonl`。
 - **双时间尺度观测**：`fs.watch` + WebSocket 实时追踪未提交改动；同时可在**版本轴**内直接对比任意 Git commit / tag / branch，把历史结构异变直接渲染到主画布，并支持一键导出 Markdown / JSON 报告。
@@ -149,6 +150,9 @@ node packages/cli/dist/bin.js dev --root /path/to/your-ts-repo
 
 # 2) 或直接查看 Code SCADA 本仓库自身架构
 node packages/cli/dist/bin.js dev --root .
+
+# 3) 或在大仓中开启子树聚焦（--root 保住仓根 tsconfig 别名，--scope 限定采样子树）
+node packages/cli/dist/bin.js dev --root /path/to/monorepo --scope src/features/your-feature
 ```
 
 浏览器打开 **[http://127.0.0.1:6205](http://127.0.0.1:6205)**，修改并保存任意源码文件即可看到大屏与计数器实时刷新。
@@ -158,10 +162,10 @@ node packages/cli/dist/bin.js dev --root .
 ## CLI 命令
 
 ```bash
-code-scada dev    [--root <dir>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-code-scada diff   <base> [head] [--root <dir>] [--json] [--include-tests]
+code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--include-tests]
 code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>]
-code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>]
+code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>] [--scope <dir>]
 code-scada mcp    [--root <dir>]
 ```
 
@@ -170,6 +174,7 @@ code-scada mcp    [--root <dir>]
 - **`report`**：上报主观意图；自动探测匹配同仓库 `localRoot` 的运行中 `dev` 服务（触发大屏实时推送），未检测到则直接写 `.scada/journal.jsonl`。
 - **`export`**：导出 Journal 历史记录，或加 `--current` 导出当刻异变（支持 `md` / `json`）。
 - **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。
+- **大仓用法（`--scope` / `--tsconfig`）**：将 `--root` 指向项目根（保住 `tsconfig` 的 `paths`），再配合 `--scope <dir>`（可重复或逗号分隔）将采样限定到目标子树；如需指定特定配置文件可传 `--tsconfig <path>`（都不传时从 `--root` 向上查找并在 `.git` 处停止）。
 - **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数或 `--root` 错误、`1` 内部异常。
 
 ---
@@ -218,6 +223,7 @@ steadyState:
 sampling:
   includeTests: false     # 默认排除 *.test.* / *.spec.* / __tests__/ / *.min.js / *.bundle.js
   exclude: ['scripts']
+  include: []             # 可选子树聚焦前缀（会与命令行 --scope 参数合并）
 ```
 
 ### 保守判定口径（宁漏勿误）
@@ -225,6 +231,7 @@ sampling:
 - 仅对解析确定性为 `confidence: "certain"` 的内部依赖判定跨层告警；解析不到的路径只画虚线、不亮红灯。
 - `node_modules` / `node:*` 外部依赖不参与跨层判定。
 - 纯类型引用（`import type { A }`、`import { type A }`、`export type { A } from`）默认不触发跨层红灯与循环依赖告警。
+- 哨兵层 `_unlayered` 与 `_root` 永不参与 `layerCycle` 层间环判定，确保大型混仓在只配置部分业务层时不因出圈依赖产生假红灯。
 
 ---
 
@@ -277,7 +284,7 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`localRoot` 与 `editorScheme` |
+| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot` 与 `editorScheme` |
 | `GET` | `/api/git/refs` | 分支 / tag / 最近 30 条 commit / 解析后的 GitHub HTTPS 地址（非 GitHub 为 `null`） |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
 | `GET` | `/api/journal` | 查询 `.scada/journal.jsonl` 中的历史意图与异变记录 |
@@ -313,7 +320,7 @@ packages/
 ## 路线图与边界
 
 ### 当前进展与规划
-- **M1（已完成）**：TypeScript AST（`imports` + `export ... from` 重导出 + 顶层声明）、ISA-101 L1/L2/L3/全景界面、ELK `round-segments` 避障走线、`fs.watch` + WS 实时推送、纯内存 Git 历史对比与画布回放、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
+- **M1（已完成）**：TypeScript AST（`imports` + `export ... from` 重导出 + 顶层声明）、ISA-101 L1/L2/L3/全景界面与分组可点击告警面板、ELK `round-segments` 避障走线、大仓 `--scope` 子树剪枝与向上 `tsconfig.json` 重基/别名诊断、`fs.watch` + WS 实时推送、纯内存 Git 历史对比与画布回放、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
 - **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取；Python `LanguageAdapter`；基于 `HostBridge` 的 `<150` 行 Electron 薄桌面壳。
 
 ### 明确不做
@@ -329,7 +336,7 @@ packages/
 pnpm install
 pnpm build       # 构建 core / web (Vite + 清理校验) / cli，并拷贝静态资源进 cli/dist/web
 pnpm typecheck   # 对三个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（26 文件 / 269 用例通过）
+pnpm test        # 运行 Vitest 全量单测（26 文件 / 290 用例通过）
 ```
 
 ---

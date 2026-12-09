@@ -126,3 +126,48 @@ describe('模块解析 · 外部与别名', () => {
     });
   });
 });
+
+describe('模块解析 · 子树重基（stripPrefix）', () => {
+  const FILES = new Set(['core/a.ts', 'core/index.ts', 'theme/colors.ts']);
+  const mapping: PathMapping = {
+    baseUrl: '',
+    paths: { '@/*': ['src/*'] },
+    stripPrefix: 'src/features/flow2',
+  };
+
+  it('别名目标落在采样根内 → internal / certain', () => {
+    const result = resolveModuleSpecifier(
+      '@/features/flow2/core/a',
+      'index.ts',
+      FILES,
+      mapping,
+    );
+    expect(result).toEqual({ to: 'core/a.ts', targetKind: 'internal', confidence: 'certain' });
+  });
+
+  it('别名目标落在采样根之外 → external / certain（不误报 maybe）', () => {
+    const result = resolveModuleSpecifier('@/theme/colors', 'index.ts', FILES, mapping);
+    expect(result).toEqual({
+      to: '@/theme/colors',
+      targetKind: 'external',
+      confidence: 'certain',
+    });
+  });
+
+  it('没有 stripPrefix 时行为不变（--root 指向仓根）', () => {
+    const rootMapping: PathMapping = { baseUrl: '', paths: { '@/*': ['src/*'] } };
+    const files = new Set(['src/features/flow2/core/a.ts', 'src/theme/colors.ts']);
+    expect(
+      resolveModuleSpecifier('@/features/flow2/core/a', 'index.ts', files, rootMapping),
+    ).toEqual({
+      to: 'src/features/flow2/core/a.ts',
+      targetKind: 'internal',
+      confidence: 'certain',
+    });
+    expect(resolveModuleSpecifier('@/theme/colors', 'index.ts', files, rootMapping)).toEqual({
+      to: 'src/theme/colors.ts',
+      targetKind: 'internal',
+      confidence: 'certain',
+    });
+  });
+});

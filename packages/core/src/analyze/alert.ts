@@ -19,7 +19,7 @@ import { compareStrings } from '../model/canonical.js';
 import { resolveConfig } from '../model/config.js';
 import { detectCycles } from './cycles.js';
 import type { RuntimeEdge } from './cycles.js';
-import { UNLAYERED } from './projector.js';
+import { ROOT_LAYER, UNLAYERED } from './projector.js';
 import type {
   Alert,
   AlertRule,
@@ -42,9 +42,17 @@ function severityRank(severity: AlertSeverity): number {
 }
 
 function compareAlerts(a: Alert, b: Alert): number {
+  // 红灯永远排在前：首屏最要紧的是"哪里不允许"，不是"哪里偏胖"。
+  const bySeverity = severityRank(a.severity) - severityRank(b.severity);
+  if (bySeverity !== 0) return bySeverity;
+
+  // 同类 largeFile 按行数降序：最大的巨型文件必须排第一，否则面板第一屏全是小虾。
+  if (a.rule === 'largeFile' && b.rule === 'largeFile') {
+    return (b.loc ?? 0) - (a.loc ?? 0) || compareStrings(a.from, b.from);
+  }
+
   return (
     compareStrings(a.rule, b.rule) ||
-    severityRank(a.severity) - severityRank(b.severity) ||
     compareStrings(a.from, b.from) ||
     compareStrings(a.to ?? '', b.to ?? '') ||
     (a.line ?? -1) - (b.line ?? -1) ||
@@ -164,10 +172,19 @@ export function evaluateAlerts(input: AlertInput): Alert[] {
       .map((edge) => ({ from: edge.from, to: edge.to, line: edge.line }));
 
     // 环的识别与告警措辞分家：Tarjan 在 cycles.ts，措辞留在这里。
+    //
+    // **哨兵层不参与层间环判定**：`_unlayered` / `_root` 不是业务层，而是"没归层"的容器。
+    // 混仓里只给局部模块分层时，上千文件会落进 `_unlayered`，
+    // 只要目标模块"既被外部路由引用、又引用公共基础库"，就必然凑出
+    // `_unlayered → feature → _unlayered` 这种假环——它反映的只是"还有别处没分层"，
+    // 不是架构坏了。文件级环（`fileCycle`）不受影响，照常判定。
+    const businessLayers = projection.names.filter(
+      (name) => name !== UNLAYERED && name !== ROOT_LAYER,
+    );
     const detected = detectCycles({
       nodes: snapshot.files.map((file) => file.path),
       runtimeEdges,
-      layerNames: projection.names,
+      layerNames: businessLayers,
       layerOf: (path) => fileLayer[path] ?? null,
     });
 
@@ -249,7 +266,10 @@ export function evaluateAlerts(input: AlertInput): Alert[] {
         line: null,
         layerFrom: fileLayer[file.path] ?? null,
         layerTo: null,
-        message: `文件 ${file.loc} 行，超过阈值 ${config.steadyState.largeFileLoc}`,
+        // 带上文件名：面板里几十条 largeFile 时，"文件 402 行"根本分不清是哪个。
+        message: `${basename(file.path)} 共 ${file.loc} 行，超过阈值 ${config.steadyState.largeFileLoc}`,
+        // 仅供排序/展示；**不进 alertKey**，所以 401 → 402 行不会让告警"重刷"。
+        loc: file.loc,
       });
     }
   }

@@ -58,9 +58,16 @@ export interface SamplingOptions {
   readonly includeTests: boolean;
   /** 额外排除项：目录名（任意层级）或路径前缀（相对采样根）。 */
   readonly exclude: readonly string[];
+  /**
+   * 非空时**只**采样这些前缀（相对采样根）。
+   *
+   * 大仓的真实用法：`--root <项目根> --scope src/features/flow2`。
+   * 这样 tsconfig 的 `paths` 仍然按仓根解析（别名不丢），但只有目标子树进图。
+   */
+  readonly include?: readonly string[];
 }
 
-export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude: [] };
+export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude: [], include: [] };
 
 /**
  * 采样参数的指纹。
@@ -69,7 +76,8 @@ export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude:
  * 只按 sha 缓存会让第二次带不同参数的调用读到上一次的结果，而且是静默的错。
  */
 export function samplingFingerprint(options: SamplingOptions): string {
-  const key = `${options.includeTests ? '1' : '0'}|${[...options.exclude].sort().join(',')}`;
+  // include 必须进指纹：同一 commit、不同子树 = 两张不同的图，共用缓存就是静默串味。
+  const key = `${options.includeTests ? '1' : '0'}|${[...(options.exclude ?? [])].sort().join(',')}|${[...(options.include ?? [])].sort().join(',')}`;
   return createHash('sha1').update(key, 'utf8').digest('hex').slice(0, 8);
 }
 
@@ -108,10 +116,26 @@ export function isExcludedPath(relPath: string, exclude: readonly string[]): boo
   });
 }
 
+/** 归一化一条 include 前缀：反斜杠转 POSIX、去掉前导 `./` 与尾随 `/`。 */
+function normalizeIncludePrefix(entry: string): string {
+  return entry
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/+$/, '');
+}
+
+/** 前缀匹配：按**路径段**匹配，`src/a.ts` 不会被 `src/ab` 误命中。 */
+export function matchesInclude(relPath: string, include: readonly string[] | undefined): boolean {
+  const prefixes = (include ?? []).map(normalizeIncludePrefix).filter((entry) => entry !== '');
+  if (prefixes.length === 0) return true;
+  return prefixes.some((prefix) => relPath === prefix || relPath.startsWith(`${prefix}/`));
+}
+
 /** 单个路径是否应进入快照。纯函数，Git 路径与工作区路径共用一套判定。 */
 export function shouldSample(relPath: string, options: SamplingOptions = DEFAULT_SAMPLING): boolean {
   if (relPath === '') return false;
   if (!isSourceFile(relPath)) return false;
+  if (!matchesInclude(relPath, options.include)) return false;
   if (isExcludedPath(relPath, options.exclude)) return false;
   if (!options.includeTests && (isTestFile(relPath) || isInTestDir(relPath))) return false;
   return true;
@@ -127,6 +151,19 @@ export function collectWorkspaceFiles(
   options: SamplingOptions = DEFAULT_SAMPLING,
 ): Map<string, string> {
   const files = new Map<string, string>();
+  const prefixes = (options.include ?? []).map(normalizeIncludePrefix).filter((entry) => entry !== '');
+
+  /** 这个目录还可能包含 include 目标吗？不可能就直接剪枝，别在大仓里白扫几万目录。 */
+  const mayContainIncluded = (relativeDir: string): boolean => {
+    if (relativeDir === '' || prefixes.length === 0) return true;
+    return prefixes.some(
+      (prefix) =>
+        prefix === relativeDir ||
+        prefix.startsWith(`${relativeDir}/`) ||
+        relativeDir.startsWith(`${prefix}/`),
+    );
+  };
+
   const walk = (absoluteDir: string, relativeDir: string): void => {
     let entries;
     try {
@@ -139,6 +176,7 @@ export function collectWorkspaceFiles(
       if (entry.isDirectory()) {
         if (DEFAULT_EXCLUDED_DIRS.includes(entry.name)) continue;
         if (options.exclude.includes(entry.name)) continue;
+        if (!mayContainIncluded(relative)) continue;
         walk(join(absoluteDir, entry.name), relative);
         continue;
       }
