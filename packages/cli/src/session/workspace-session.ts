@@ -1,20 +1,11 @@
 /**
  * 运行时编排器：内存态 + 增量更新 + 监听协调。
  *
- * 它只做三件事：
- * 1. 持有当前/基线快照与它们的投影、告警、异变（唯一的一份真相）；
- * 2. 把"文件变了 / 配置变了 / HEAD 变了"翻译成重算；
- * 3. 向 entry 层暴露**窄端口**（状态、版本轴、对比、导出、监听启停），
- *    让 entry 不必知道 `drivers/` 里有什么。
+ * 只做三件事：持有唯一一份真相（当前/基线快照 + 投影 + 告警 + 异变）、
+ * 把"文件/配置/HEAD 变了"翻译成重算、向 entry 暴露窄端口。
  *
- * 具体实现分布：
- * - 基线策略 → `baseline-sync.ts`
- * - 快照扫描 / 投影告警 / 版本对比 → `snapshot-loader.ts`
- * - 变更流水线 → `change-pipeline.ts`
- * - 监听接线 → `watch-coordinator.ts`
- * - 上报与导出 → `report-client.ts`
- *
- * 于是本文件只保留"状态怎么存、什么时候调哪一段"。
+ * 实现在别处：基线策略 → `baseline-sync`；扫描/投影/对比 → `snapshot-loader`；
+ * 变更流水线 → `change-pipeline`；监听接线 → `watch-coordinator`；上报导出 → `report-client`。
  */
 
 import { SnapshotBuilder, diffSnapshots } from '@code-scada/core';
@@ -26,12 +17,12 @@ import { readRefsInfo } from '../drivers/git/refs-info.js';
 import type { RefsInfo } from '../drivers/git/refs-info.js';
 import { readJournalEntries } from '../drivers/store/journal.js';
 import type { JournalEntry } from '../drivers/store/journal.js';
-import { warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
+import { scadaDirLivesInRepo, warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
 import { loadConfig, loadPathMapping } from '../shared/config-load.js';
 import type { LoadedConfig } from '../shared/config-load.js';
 import type { Logger } from '../shared/log.js';
 import { samplingFingerprint } from '../shared/sampling.js';
-import type { SamplingOptions } from '../shared/sampling.js';
+import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
 import { initialBaseline, readGitToken, syncGitBaseline } from './baseline-sync.js';
 import type { GitBaseline } from './baseline-sync.js';
 import { applyChangesTo, refreshTarget, resetBaselineTarget } from './change-pipeline.js';
@@ -81,6 +72,7 @@ export class WorkspaceRuntime {
 
   private delta!: StructuralDelta;
   private diagnostics: readonly string[] = [];
+  private samplingStats: SamplingStats | null = null;
   /** `.git/HEAD` + 目标 ref 的内容指纹。用它零成本判断"要不要真去问 git"。 */
   private lastGitToken: string | null = null;
   private watcher: WatchCoordinator | null = null;
@@ -115,7 +107,8 @@ export class WorkspaceRuntime {
     this.rescanWorkspace();
     this.initBaseline();
     this.computeDelta();
-    warnIfScadaNotIgnored(this.root, this.logger);
+    // 默认状态目录在用户缓存里（仓外）；只有真的落在仓库内才提 .gitignore。
+    if (scadaDirLivesInRepo(this.root)) warnIfScadaNotIgnored(this.root, this.logger);
   }
 
   private loadConfiguration(): void {
@@ -203,6 +196,7 @@ export class WorkspaceRuntime {
   private rescanWorkspace(): void {
     const scan = scanWorkspace({ root: this.root, sampling: this.sampling, mapping: this.mapping });
     this.builder = scan.builder;
+    this.samplingStats = scan.samplingStats;
     this.applySnapshot(scan.snapshot);
   }
 
@@ -324,11 +318,15 @@ export class WorkspaceRuntime {
     readonly format: 'md' | 'json';
     readonly scope: 'journal' | 'current';
     readonly baseRef?: string | null;
+    readonly verbose?: boolean;
   }): ExportedReport {
     return exportReportFor(
       {
         delta: this.delta,
         baselineLabel: this.baselineLabel,
+        samplingStats: this.samplingStats,
+        samplingInclude: this.sampling.include ?? [],
+        projection: this.projection,
         readJournal: () => this.readJournal(),
         computeDiff: (input) => this.computeDiff(input),
       },
@@ -354,6 +352,7 @@ export class WorkspaceRuntime {
       delta: this.delta,
       baseline: { label: this.baselineLabel, sha: this.baselineSha },
       diagnostics: this.diagnostics,
+      samplingStats: this.samplingStats,
     };
   }
 

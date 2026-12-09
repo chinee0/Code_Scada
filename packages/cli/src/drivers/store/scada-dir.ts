@@ -6,15 +6,57 @@
  * 把目录知识抽成最底层的一块之后，两个 store 驱动各自只依赖它。
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import { findGitRoot } from '../git/repo.js';
 
 import type { Logger } from '../../shared/log.js';
 
+/**
+ * 运行态目录（快照缓存 + 意图日志 + 报告）。
+ *
+ * **默认不写进目标仓库**：工具读别人的代码，不该在人家工作区里留 `.scada/`。
+ * 状态放在用户级缓存目录下，每个仓库一个子目录（`<名字>-<路径哈希>`）。
+ *
+ * 优先级：`CODE_SCADA_STATE_DIR` → 平台缓存目录 `code-scada/`。
+ * 刻意不用 `os.tmpdir()`：系统清理 temp 会让缓存与 journal 一起消失。
+ */
+export function stateRoot(): string {
+  const explicit = process.env['CODE_SCADA_STATE_DIR'];
+  if (explicit !== undefined && explicit.trim() !== '') return resolve(explicit);
+
+  const base =
+    process.platform === 'win32'
+      ? (process.env['LOCALAPPDATA'] ?? join(homedir(), '.cache'))
+      : (process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'));
+  return join(base, 'code-scada');
+}
+
+/** 仓库路径归一化：Windows 折小写并统一斜杠，保证大小写/斜杠差异命中同一目录。 */
+function normalizeRepoPath(root: string): string {
+  const posix = resolve(root).replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? posix.toLowerCase() : posix;
+}
+
+/** 某个仓库的运行态目录。 */
 export function scadaDir(root: string): string {
-  return join(root, '.scada');
+  const normalized = normalizeRepoPath(root);
+  const digest = createHash('sha1').update(normalized, 'utf8').digest('hex').slice(0, 12);
+  const name =
+    basename(normalized)
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'repo';
+  return join(stateRoot(), `${name}-${digest}`);
+}
+
+/** 状态目录是否真的落在仓库内部（只有这种情况才需要提醒 .gitignore）。 */
+export function scadaDirLivesInRepo(root: string): boolean {
+  const dir = normalizeRepoPath(scadaDir(root));
+  const base = normalizeRepoPath(root);
+  return dir === base || dir.startsWith(`${base}/`);
 }
 
 export function journalFile(root: string): string {

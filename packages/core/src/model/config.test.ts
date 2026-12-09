@@ -52,7 +52,7 @@ describe('resolveConfig · 示例配置必须可直接使用', () => {
     expect(config.forbidden[0]?.reason).toBe('ui 不得依赖 session');
     expect(config.typeOnlyCrossLayer).toBe(false);
     expect(config.unlayered).toBe('notice');
-    expect(config.steadyState).toEqual({ enabled: true, largeFileLoc: 400 });
+    expect(config.steadyState).toEqual({ enabled: true, largeFileLoc: 400, largeFileLocByLayer: {} });
   });
 
   it('forbid 含有 allow 之外的种类是自洽的（白名单 + 明确禁止并存）', () => {
@@ -100,7 +100,7 @@ describe('resolveConfig · 其他校验', () => {
     expect(config.forbidden).toEqual([]);
     expect(config.fileKinds).toEqual([]);
     expect(config.noCycles).toBe(true);
-    expect(config.steadyState).toEqual({ enabled: true, largeFileLoc: 400 });
+    expect(config.steadyState).toEqual({ enabled: true, largeFileLoc: 400, largeFileLocByLayer: {} });
   });
 
   it('fileKinds 既不写 allow 也不写 forbid 时拒绝', () => {
@@ -123,5 +123,33 @@ describe('resolveConfig · 其他校验', () => {
 
   it('largeFileLoc 必须是正数', () => {
     expect(() => resolveConfig({ steadyState: { largeFileLoc: 0 } })).toThrow(ConfigError);
+  });
+});
+
+describe('配置 · steadyState.largeFileLocByLayer', () => {
+  it('缺省是空对象', () => {
+    expect(resolveConfig(null).steadyState.largeFileLocByLayer).toEqual({});
+  });
+
+  it('接受"层名 → 正数"', () => {
+    const config = resolveConfig({
+      steadyState: { enabled: true, largeFileLoc: 400, largeFileLocByLayer: { ui: 600 } },
+    });
+    expect(config.steadyState.largeFileLocByLayer).toEqual({ ui: 600 });
+  });
+
+  it('负数 / 非数字 / 空键一律抛 ConfigError', () => {
+    expect(() =>
+      resolveConfig({ steadyState: { largeFileLocByLayer: { ui: -1 } } }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      resolveConfig({ steadyState: { largeFileLocByLayer: { ui: Number.NaN } } }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      resolveConfig({ steadyState: { largeFileLocByLayer: { '': 600 } } }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      resolveConfig({ steadyState: { largeFileLocByLayer: [] as never } }),
+    ).toThrow(ConfigError);
   });
 });

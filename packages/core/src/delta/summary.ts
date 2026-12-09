@@ -9,6 +9,7 @@
  * 只依赖 `model/`——不认识 `extract/`、也不认识 `analyze/`。
  */
 
+import { compareStrings } from '../model/canonical.js';
 import type {
   Alert,
   CycleChange,
@@ -28,6 +29,71 @@ const KIND_LABEL: Readonly<Record<DeclKind, string>> = {
 };
 
 const KIND_ORDER: readonly DeclKind[] = ['function', 'class', 'interface', 'type', 'const'];
+
+/**
+ * 一对 (from, to) 的引用性质。
+ *
+ * 同一对文件之间几乎总有两条边（值导入 + 类型导入），把它们各算一条会让
+ * "新增 2 条依赖"变成噪声——人看到的是"多了一次 import"，不是两次。
+ */
+export type EdgeRefKind = 'value' | 'type' | 'value+type';
+
+export interface AggregatedEdgeRef {
+  readonly from: string;
+  readonly to: string;
+  readonly kind: EdgeRefKind;
+  readonly fromLayer: string | null;
+  readonly toLayer: string | null;
+  readonly isCrossLayer: boolean;
+}
+
+/**
+ * 把边变更按 `(from, to)` 聚合，升序稳定输出。
+ *
+ * 只影响**展示**：`Snapshot.edges` 仍保留原始 `typeOnly` 边，`edgeKey` 与告警判定都不变。
+ */
+export function aggregateEdgeChanges(edges: readonly EdgeChange[]): AggregatedEdgeRef[] {
+  const merged = new Map<
+    string,
+    {
+      from: string;
+      to: string;
+      hasValue: boolean;
+      hasType: boolean;
+      fromLayer: string | null;
+      toLayer: string | null;
+    }
+  >();
+
+  for (const edge of edges) {
+    const key = `${edge.from}\u0000${edge.to}`;
+    const entry = merged.get(key) ?? {
+      from: edge.from,
+      to: edge.to,
+      hasValue: false,
+      hasType: false,
+      fromLayer: edge.fromLayer,
+      toLayer: edge.toLayer,
+    };
+    if (edge.typeOnly) entry.hasType = true;
+    else entry.hasValue = true;
+    merged.set(key, entry);
+  }
+
+  return [...merged.values()]
+    .sort((a, b) => compareStrings(a.from, b.from) || compareStrings(a.to, b.to))
+    .map((entry) => ({
+      from: entry.from,
+      to: entry.to,
+      kind: entry.hasValue && entry.hasType ? 'value+type' : entry.hasType ? 'type' : 'value',
+      fromLayer: entry.fromLayer,
+      toLayer: entry.toLayer,
+      isCrossLayer:
+        entry.fromLayer !== null &&
+        entry.toLayer !== null &&
+        entry.fromLayer !== entry.toLayer,
+    }));
+}
 
 function kindBreakdown(decls: readonly DeclChange[]): string {
   const counts = new Map<DeclKind, number>();
@@ -66,22 +132,19 @@ export function renderSummary(input: {
   }
 
   if (input.edgesAdded.length > 0) {
-    const cross = input.edgesAdded.filter(
-      (edge) => edge.fromLayer !== null && edge.toLayer !== null && edge.fromLayer !== edge.toLayer,
-    );
-    const runtime = input.edgesAdded.filter((edge) => !edge.typeOnly).length;
-    const detail: string[] = [];
-    if (cross.length > 0) detail.push(`其中 ${cross.length} 条跨层`);
-    if (runtime !== input.edgesAdded.length) {
-      detail.push(`${input.edgesAdded.length - runtime} 条 type-only`);
-    }
-    parts.push(
-      detail.length === 0
-        ? `新增 ${input.edgesAdded.length} 条依赖`
-        : `新增 ${input.edgesAdded.length} 条依赖（${detail.join('，')}）`,
-    );
+    // 按 (from, to) 聚合：同一对文件的 value + type 只算"一处依赖"。
+    const aggregated = aggregateEdgeChanges(input.edgesAdded);
+    const typeOnly = aggregated.filter((ref) => ref.kind === 'type').length;
+    const suffix = typeOnly > 0 ? `（含 ${typeOnly} 处仅类型）` : '';
+    // 刻意**不**写"其中 K 条跨层"：合法跨层不是警报，真违规的跨层由紧随其后的
+    // "新增告警 X 条（Y 条红灯）"直接凸显，这里再报一次就是噪声。
+    parts.push(`新增 ${aggregated.length} 处依赖${suffix}`);
   }
-  if (input.edgesRemoved.length > 0) parts.push(`移除 ${input.edgesRemoved.length} 条依赖`);
+  if (input.edgesRemoved.length > 0) {
+    const aggregated = aggregateEdgeChanges(input.edgesRemoved);
+    const typeOnly = aggregated.filter((ref) => ref.kind === 'type').length;
+    parts.push(`移除 ${aggregated.length} 处依赖${typeOnly > 0 ? `（含 ${typeOnly} 处仅类型）` : ''}`);
+  }
 
   if (input.cyclesAdded.length > 0) parts.push(`新增 ${input.cyclesAdded.length} 个运行时环`);
 

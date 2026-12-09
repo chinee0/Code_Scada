@@ -50,7 +50,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
       fileKinds: [],
       typeOnlyCrossLayer: false,
       unlayered: 'notice',
-      steadyState: { enabled: true, largeFileLoc: 400 },
+      steadyState: { enabled: true, largeFileLoc: 400, largeFileLocByLayer: {} },
     };
   }
   if (typeof input !== 'object') {
@@ -176,6 +176,22 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
     throw new ConfigError('steadyState.enabled 必须是布尔值');
   }
 
+  // 按层阈值：只允许"层名 → 正数"。写错一个键就让整份看板失真，所以这里严格校验。
+  const rawByLayer = steady.largeFileLocByLayer ?? {};
+  if (typeof rawByLayer !== 'object' || rawByLayer === null || Array.isArray(rawByLayer)) {
+    throw new ConfigError('steadyState.largeFileLocByLayer 必须是对象');
+  }
+  const largeFileLocByLayer: Record<string, number> = {};
+  for (const [layer, value] of Object.entries(rawByLayer as Record<string, unknown>)) {
+    if (layer.trim() === '') {
+      throw new ConfigError('steadyState.largeFileLocByLayer 的键不能为空');
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw new ConfigError(`steadyState.largeFileLocByLayer.${layer} 必须是正数`);
+    }
+    largeFileLocByLayer[layer] = value;
+  }
+
   return {
     layers,
     allowed,
@@ -184,7 +200,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
     fileKinds,
     typeOnlyCrossLayer,
     unlayered,
-    steadyState: { enabled: steadyEnabled, largeFileLoc },
+    steadyState: { enabled: steadyEnabled, largeFileLoc, largeFileLocByLayer },
   };
 }
 

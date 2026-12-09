@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#three-hard-guarantees)
-[![Tests](https://img.shields.io/badge/Tests-316%20passing-22c55e)](#development)
+[![Tests](https://img.shields.io/badge/Tests-348%20passing-22c55e)](#development)
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -45,7 +45,7 @@ Code SCADA integrates three capabilities into one live console: **readable visua
 
 1. **Zero-LLM Core** — Never calls any LLM API or guesses edges. All dependencies and declarations come from the native TypeScript Compiler API (`ts.createSourceFile`), and all delta summaries are rendered from deterministic structural event templates. Snapshots are strictly byte-identical across repeated runs (no timestamps, no projected layers stored inside snapshot facts, POSIX `/` paths, deterministic ascending sorting).
 2. **Zero-Gate (Illuminate, Never Block)** — Architecture rules drive visual signals (`red` / `amber`) only. Alerts **never** emit non-zero exit codes or fail `dev`, builds, or CI.
-3. **Zero Git Working-Tree Mutation** — Historical inspection uses a strict read-only Git command allowlist (`git ls-tree` + `git show`) in memory and caches snapshots under `.scada/cache/`. Never invokes `git checkout`, `git stash`, or `git worktree`.
+3. **Zero Git Working-Tree Mutation & Zero Repo Writes** — Historical inspection uses a strict read-only Git command allowlist (`git ls-tree` + `git show`) in memory and caches snapshots in a user-level state directory. Never invokes `git checkout`, `git stash`, or `git worktree`, and writes nothing into the target repository.
 
 ---
 
@@ -58,7 +58,7 @@ Code SCADA integrates three capabilities into one live console: **readable visua
   - **L2 Subdirectory Compound View**: Click any layer to inspect subdirectory compound blocks and intra-layer file dependencies.
   - **L3 File Inspector & Editor Jump**: Click any file to highlight its immediate neighbors/ancestors without resetting your camera zoom, inspect top-level declarations and imports, and jump straight to `file:line` in VS Code / Cursor / IDEA via a decoupled `HostBridge`. In the inspector panel, `red` alerts stay pinned and expanded at the top, `amber` notices collapse cleanly by rule, `largeFile` alerts show exact filenames sorted descending by LOC, and clicking any alert navigates straight to L3.
   - **Full Panorama View**: Toggle **Panorama** (`全景`) to view nested `Layer > Subdirectory > File` containers across the entire repository and pinpoint exact cross-layer edges.
-- **Dual-Channel Telemetry (`Objective DSP` vs. `Subjective Intent`)**: Any external agent or script can push `{ feature, measures, notes?, actor? }` via CLI, HTTP, or MCP. The server binds that claimed intent to the exact `StructuralDelta` observed at that moment and appends a record to `.scada/journal.jsonl`.
+- **Dual-Channel Telemetry (`Objective DSP` vs. `Subjective Intent`)**: Any external agent or script can push `{ feature, measures, notes?, actor? }` via CLI, HTTP, or MCP. The server binds that claimed intent to the exact `StructuralDelta` observed at that moment and appends a record to `journal.jsonl` in the user-level state directory.
 - **Dual Time-Scales**: Watch live uncommitted edits via `fs.watch` + WebSocket push, or compare any local Git commits, tags, and branches right inside the canvas (with MD / JSON report export).
 - **Zero-Config Ready + Optional `scada.yaml`**: Runs out of the box on any TypeScript/ESM repository by inferring layers from directory structure and running built-in steady-state checks (runtime cycles & large files). Add `scada.yaml` to enforce custom layers, allowlists, forbidden boundaries, and `fileKinds` rules.
 
@@ -102,9 +102,9 @@ flowchart LR
 
   subgraph Runtime["packages/cli (Local Runtime & Telemetry)"]
     WCH["Watcher + WS"]
-    GRD["GitReader + .scada/cache"]
+    GRD["GitReader + State Cache"]
     SRV["HTTP Server + Static Host"]
-    JNL["Journal Store<br/>.scada/journal.jsonl"]
+    JNL["Journal Store<br/>journal.jsonl"]
     MCP["Thin MCP Stdio"]
   end
 
@@ -163,16 +163,16 @@ Open **[http://127.0.0.1:6205](http://127.0.0.1:6205)** in your browser. Edit an
 
 ```bash
 code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--include-tests]
+code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
 code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>]
-code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>] [--scope <dir>]
+code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--scope <dir>]
 code-scada mcp    [--root <dir>]
 ```
 
 - **`dev`**: Starts the recursive file watcher, local HTTP/WS server (default port `6205`), and static dashboard. Pass `--mcp` to run exclusively in MCP stdio mode (no HTTP server).
 - **`diff <base> [head]`**: Computes semantic structural delta between two Git refs (or `base` vs. live `workspace` when `head` is omitted) without touching your working tree.
-- **`report`**: Records an intent entry. Auto-detects a running `dev` server on the matching `localRoot` (to broadcast over WS) or falls back to appending `.scada/journal.jsonl` directly.
-- **`export`**: Exports the recorded Journal (`journal.jsonl`) or live workspace delta (`--current`) as Markdown or JSON.
+- **`report`**: Records an intent entry. Auto-detects a running `dev` server on the matching `localRoot` (to broadcast over WS) or falls back to appending `journal.jsonl` in the user-level state directory.
+- **`export`**: Exports the recorded Journal (`journal.jsonl`) or live workspace delta (`--current`, optionally against `--base <ref>`) as Markdown or JSON. Reports aggregate `(from, to)` edges into `[value]` / `[type]` / `[value+type]`, omit allowed cross-layer noise unless `--verbose` is passed, and print sampling coverage & touched-layer breakdowns in the header.
 - **`mcp`**: Runs the JSON-RPC 2.0 MCP server over `stdin`/`stdout` (all diagnostics strictly write to `stderr`).
 - **Monorepo Flags (`--scope`, `--tsconfig`)**: Keep `--root` at your project root so `tsconfig` `paths` stay intact and pass `--scope <dir>` (repeatable or comma-separated) to prune sampling to a subtree; use `--tsconfig <path>` to override explicit config lookup (when omitted, Code SCADA searches upward from `--root` and stops at `.git`).
 - **Exit Codes**: `0` success (always `0` regardless of architecture alerts), `2` invalid arguments or invalid `--root`, `1` internal runtime error.
@@ -220,6 +220,7 @@ rules:
 steadyState:
   enabled: true
   largeFileLoc: 400
+  # largeFileLocByLayer: { ui: 600 }   # Optional per-layer LOC threshold overrides
 
 sampling:
   includeTests: false     # Default excludes *.test.*, *.spec.*, __tests__/, *.min.js, *.bundle.js
@@ -277,7 +278,7 @@ Configure any MCP-compatible client:
 
 Exposed MCP tools:
 - `get_architecture_state`: Refreshes the workspace snapshot in memory and returns compact layer stats, active alerts, and current `StructuralDelta`.
-- `report_change`: Refreshes the snapshot, binds the claimed `{ feature, measures, notes?, actor? }` to the live `StructuralDelta`, and appends to `.scada/journal.jsonl`.
+- `report_change`: Refreshes the snapshot, binds the claimed `{ feature, measures, notes?, actor? }` to the live `StructuralDelta`, and appends to `journal.jsonl` in the user-level state directory.
 
 ---
 
@@ -288,7 +289,7 @@ Exposed MCP tools:
 | `GET` | `/api/state` | Live `Snapshot`, `LayerProjection`, `Alert[]`, baseline `StructuralDelta`, `diagnostics`, `localRoot`, `editorScheme` |
 | `GET` | `/api/git/refs` | Branches, tags, latest 30 commits, and parsed GitHub HTTPS URL (`null` if non-GitHub) |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | In-memory structural diff; `includeGraph=1` attaches head-side `snapshot` / `projection` / `alerts` |
-| `GET` | `/api/journal` | List recorded intent + structural delta entries from `.scada/journal.jsonl` |
+| `GET` | `/api/journal` | List recorded intent + structural delta entries from `journal.jsonl` |
 | `POST` | `/api/journal` | Report `{ feature, measures, notes?, actor? }`; server binds current `StructuralDelta` (`201`) |
 | `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | Download Markdown or JSON report (`content-disposition: attachment`) |
 | `POST` | `/api/baseline/reset` | Reset the live workspace baseline to the current snapshot |
@@ -311,9 +312,9 @@ packages/
     └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
 ```
 
-Local runtime state lives in `.scada/` (gitignored by default):
-- `.scada/cache/<sha>.json` — Historical commit snapshot cache (validated by `schemaVersion` + sampling fingerprint).
-- `.scada/journal.jsonl` — Append-only intent + bound delta log.
+Runtime state lives in a user-level state directory (`%LOCALAPPDATA%/code-scada/<repo>-<hash>/` on Windows, `~/.cache/code-scada/<repo>-<hash>/` on macOS/Linux, overridable via `CODE_SCADA_STATE_DIR`)—keeping target repositories completely untouched with no `.gitignore` edits needed:
+- `cache/<sha>.json` — Historical commit snapshot cache (validated by `schemaVersion` + sampling fingerprint).
+- `journal.jsonl` — Append-only intent + bound delta log.
 - Live workspace snapshots are **always recomputed from disk**, never served stale from cache.
 
 ---
@@ -321,7 +322,7 @@ Local runtime state lives in `.scada/` (gitignored by default):
 ## Roadmap & Non-Goals
 
 ### Status & Roadmap
-- **M1 (Current)**: TypeScript AST (`imports` + `export ... from` re-exports + top-level declarations), ISA-101 L1/L2/L3/Panorama UI with grouped/clickable alerts, ELK `round-segments` routing, large-repo `--scope` subtree pruning + upward `tsconfig.json` rebasing + alias diagnostics, `fs.watch` + WebSocket live telemetry, pure in-memory Git commit diffing + canvas preview, HTTP/CLI/MCP telemetry, and MD/JSON export.
+- **M1 (Current)**: TypeScript AST (`imports` + `export ... from` re-exports + top-level declarations), ISA-101 L1/L2/L3/Panorama UI with pointer-centered wheel zoom / middle-mouse pan & grouped alerts, ELK `round-segments` routing, large-repo `--scope` subtree pruning + upward `tsconfig.json` rebasing + alias diagnostics, high-SNR aggregated edge summaries with sampling & touched-layer headers, per-layer `largeFileLocByLayer`, `fs.watch` + WebSocket live telemetry, zero-write user state cache + pure in-memory Git commit diffing, HTTP/CLI/MCP telemetry, and MD/JSON export.
 - **M2 (Planned)**: Opt-in `TypeChecker` pass for function/class-level `calls`, `inherits`, and `implements`; `git cat-file --batch` for 10k+ file repositories; Python `LanguageAdapter`; and a thin `<150`-line Electron desktop wrapper reusing the same `HostBridge` and local server.
 
 ### Explicit Non-Goals
@@ -337,7 +338,7 @@ Local runtime state lives in `.scada/` (gitignored by default):
 pnpm install
 pnpm build       # Builds core, web (Vite + clean check), cli, and copies web dist into cli/dist/web
 pnpm typecheck   # Type-checks all 3 packages including *.test.ts / *.test.tsx
-pnpm test        # Runs Vitest suite (27 files / 316 tests passing)
+pnpm test        # Runs Vitest suite (30 files / 348 tests passing)
 ```
 
 ---

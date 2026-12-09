@@ -8,7 +8,7 @@
  * 探测必须核对 `localRoot`：6205 上很可能挂着另一个项目的 dev，盲投过去会静默污染那边的日志。
  */
 
-import type { RefLabel, StructuralDelta } from '@code-scada/core';
+import type { LayerProjection, RefLabel, StructuralDelta } from '@code-scada/core';
 
 import { appendJournalEntry, normalizeJournalInput, readJournalEntries } from '../drivers/store/journal.js';
 import type { JournalEntry } from '../drivers/store/journal.js';
@@ -16,6 +16,8 @@ import type { JournalEntry } from '../drivers/store/journal.js';
 // 会话层转出：entry 若直接从这里取类型，就会多一条 entry → drivers 的边。
 export type { JournalEntry };
 import { renderCurrentDelta, renderJournal } from '../drivers/store/report-render.js';
+import type { RenderMeta } from '../drivers/store/report-render.js';
+import type { SamplingStats } from '../shared/sampling.js';
 import { DEFAULT_PORT, DETECT_TIMEOUT_MS } from '../shared/constants.js';
 import type { Logger } from '../shared/log.js';
 
@@ -84,8 +86,12 @@ export async function postJournal(
  * 渲染 journal 存档报告（不需要快照，所以不必建会话）。
  * entry 层要导出存档时调这个，而不是自己去 import `drivers/store`。
  */
-export function renderJournalReport(root: string, format: 'md' | 'json'): string {
-  return renderJournal(readJournalEntries(root), format);
+export function renderJournalReport(
+  root: string,
+  format: 'md' | 'json',
+  meta: RenderMeta = {},
+): string {
+  return renderJournal(readJournalEntries(root), format, meta);
 }
 
 /**
@@ -117,6 +123,10 @@ export function appendIntent(input: {
 export interface ReportSource {
   readonly delta: StructuralDelta;
   readonly baselineLabel: RefLabel;
+  /** 报告头部要用的元信息（采样边界 / 触及层投影）。 */
+  readonly samplingStats: SamplingStats | null;
+  readonly samplingInclude: readonly string[];
+  readonly projection: LayerProjection | null;
   readJournal(): readonly unknown[];
   computeDiff(options: { readonly baseRef: string; readonly headRef: string }): {
     readonly delta: StructuralDelta;
@@ -141,10 +151,18 @@ export function exportReportFor(
     readonly format: 'md' | 'json';
     readonly scope: 'journal' | 'current';
     readonly baseRef?: string | null;
+    readonly verbose?: boolean;
   },
 ): ExportedReport {
   const contentType =
     options.format === 'json' ? 'application/json; charset=utf-8' : 'text/markdown; charset=utf-8';
+
+  const meta = {
+    verbose: options.verbose === true,
+    ...(source.samplingStats !== null ? { samplingStats: source.samplingStats } : {}),
+    samplingInclude: source.samplingInclude,
+    projection: source.projection,
+  };
 
   if (options.scope === 'current') {
     const baseRef = options.baseRef ?? null;
@@ -155,13 +173,13 @@ export function exportReportFor(
     return {
       filename: `code-scada-current.${options.format}`,
       contentType,
-      body: renderCurrentDelta(delta, options.format),
+      body: renderCurrentDelta(delta, options.format, meta),
     };
   }
 
   return {
     filename: `code-scada-journal.${options.format}`,
     contentType,
-    body: renderJournal(source.readJournal() as never, options.format),
+    body: renderJournal(source.readJournal() as never, options.format, meta),
   };
 }

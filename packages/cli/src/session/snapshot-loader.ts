@@ -30,8 +30,8 @@ import { readCachedSnapshot, writeCachedSnapshot } from '../drivers/store/snapsh
 import { GitAccessError, resolveRef } from '../drivers/git/repo.js';
 import { parseTsconfigText } from '../shared/config-load.js';
 import type { Logger } from '../shared/log.js';
-import { collectWorkspaceFiles, samplingFingerprint } from '../shared/sampling.js';
-import type { SamplingOptions } from '../shared/sampling.js';
+import { collectWorkspaceFilesWithStats, samplingFingerprint } from '../shared/sampling.js';
+import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
 import { readCommitContent } from '../drivers/git/reader.js';
 import type { SessionState } from './session-contracts.js';
 
@@ -234,13 +234,16 @@ export interface WorkspaceScan {
   /** **必须**把 builder 交回去：增量更新依赖它已经装了全量文件（否则首次 update 只剩被改的那个）。 */
   readonly builder: SnapshotBuilder;
   readonly snapshot: Snapshot;
+  /** 采样边界统计（scope 剪枝、测试文件、规则排除），用于报告头部。 */
+  readonly samplingStats: SamplingStats;
 }
 
-/** 全量扫描工作区，产出快照与可继续做增量的 builder。 */
+/** 全量扫描工作区，产出快照、可继续做增量的 builder，以及采样统计。 */
 export function scanWorkspace(input: WorkspaceScanInput): WorkspaceScan {
+  const scanned = collectWorkspaceFilesWithStats(input.root, input.sampling);
   const builder = new SnapshotBuilder({ mapping: input.mapping });
-  builder.update(collectWorkspaceFiles(input.root, input.sampling));
-  return { builder, snapshot: builder.snapshot() };
+  builder.update(scanned.files);
+  return { builder, snapshot: builder.snapshot(), samplingStats: scanned.stats };
 }
 
 /** 投影 + 告警：所有"拿到新快照之后"的重算都走这里。 */

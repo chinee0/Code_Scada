@@ -88,4 +88,6 @@ export type { AlertInput } from './analyze/alert.js';
 
 /* ---- 异变（delta） ---- */
 export { diffSnapshots } from './delta/diff.js';
+export { aggregateEdgeChanges } from './delta/summary.js';
+export type { AggregatedEdgeRef, EdgeRefKind } from './delta/summary.js';
 export type { DiffOptions, LocSurgePolicy } from './delta/diff.js';

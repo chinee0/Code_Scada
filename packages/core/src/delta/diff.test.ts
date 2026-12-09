@@ -150,7 +150,8 @@ describe('DiffEngine · 依赖（身份不含行号）', () => {
       toLayer: 'session',
     });
     expect(delta.events.map((event) => event.code)).toContain('EDGE_CROSS_LAYER_ADDED');
-    expect(delta.summary).toContain('其中 1 条跨层');
+    // 合法跨层不再进摘要（噪声）；事件仍照常发出，供 JSON 消费方使用。
+    expect(delta.summary).not.toContain('跨层');
   });
 
   it('type-only 依赖单独标注在摘要里', () => {
@@ -168,7 +169,7 @@ describe('DiffEngine · 依赖（身份不含行号）', () => {
 
     const delta = diff(base, head);
     expect(delta.edgesAdded[0]?.typeOnly).toBe(true);
-    expect(delta.summary).toContain('1 条 type-only');
+    expect(delta.summary).toContain('含 1 处仅类型');
   });
 });
 

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   DEFAULT_SAMPLING,
   collectWorkspaceFiles,
+  collectWorkspaceFilesWithStats,
   isTestFile,
   samplingFingerprint,
   shouldSample,
@@ -155,6 +156,36 @@ describe('采样 · 子树聚焦（include）', () => {
       writeFileSync(join(root, 'src', 'other', 'b.ts'), 'export const b = 1;\n');
       const files = [...collectWorkspaceFiles(root, options).keys()];
       expect(files).toEqual(['src/features/flow2/a.ts']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('采样 · 边界统计', () => {
+  it('记录剪枝目录、测试文件与规则排除数', () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-stats-'));
+    try {
+      mkdirSync(join(root, 'src', 'features', 'a'), { recursive: true });
+      mkdirSync(join(root, 'src', 'other'), { recursive: true });
+      mkdirSync(join(root, 'src', 'generated'), { recursive: true });
+      writeFileSync(join(root, 'src', 'features', 'a', 'one.ts'), 'export const a = 1;\n');
+      writeFileSync(join(root, 'src', 'features', 'a', 'one.test.ts'), 'export const t = 1;\n');
+      writeFileSync(join(root, 'src', 'other', 'skip.ts'), 'export const s = 1;\n');
+      writeFileSync(join(root, 'src', 'generated', 'g.ts'), 'export const g = 1;\n');
+
+      const scanned = collectWorkspaceFilesWithStats(root, {
+        includeTests: false,
+        exclude: ['generated'],
+        include: ['src/features/a'],
+      });
+
+      expect([...scanned.files.keys()]).toEqual(['src/features/a/one.ts']);
+      expect(scanned.stats.sampled).toBe(1);
+      expect(scanned.stats.excludedTests).toBe(1);
+      expect(scanned.stats.prunedDirs).toContain('src/other');
+      // 剪枝是"不递归进去"，所以 other 里的 skip.ts 不计入规则排除
+      expect(scanned.stats.excludedByRule).toBe(0);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

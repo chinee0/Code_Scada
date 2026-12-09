@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { journalFile, scadaDir } from '../drivers/store/scada-dir.js';
 import { main, parseArgs } from './cli.js';
 
 describe('参数解析', () => {
@@ -146,9 +147,11 @@ describe('非 Git 仓库上的可用性（优雅降级）', () => {
     );
     expect(code).toBe(0);
     expect(text).toContain('已记录意图');
-    expect(existsSync(join(root, '.scada', 'journal.jsonl'))).toBe(true);
+    expect(existsSync(journalFile(root))).toBe(true);
+    // 运行态在用户缓存目录；目标仓库里不该出现 .scada/
+    expect(existsSync(join(root, '.scada'))).toBe(false);
 
-    const line = readFileSync(join(root, '.scada', 'journal.jsonl'), 'utf8').trim();
+    const line = readFileSync(journalFile(root), 'utf8').trim();
     const entry = JSON.parse(line) as { feature: string; delta: { summary: string } };
     expect(entry.feature).toBe('无 Git 也能上报');
     // 无 Git 时基线就是本次启动时刻的快照，所以一次性的 report 看到的是"无变化"。
@@ -162,5 +165,39 @@ describe('非 Git 仓库上的可用性（优雅降级）', () => {
     );
     expect(code).toBe(0);
     expect(text).toContain('当前结构异变');
+  });
+});
+
+describe('export · --base 语义', () => {
+  it('--base 没有 --current 时返回 2 并给出人话', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-exportbase-'));
+    try {
+      mkdirSync(join(root, 'src'), { recursive: true });
+      writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+      const { code, text } = await captureStdout(() =>
+        main(['export', '--base', 'HEAD~1', '--root', root], quietLogger),
+      );
+      expect(code).toBe(2);
+      expect(text).toBe('');
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--current --base 组合被接受（非 Git 目录下 base 解析失败也不算用法错）', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'scada-exportbase2-'));
+    try {
+      mkdirSync(join(root, 'src'), { recursive: true });
+      writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+      const { code } = await captureStdout(() =>
+        main(['export', '--current', '--base', 'HEAD~1', '--root', root], quietLogger),
+      );
+      // 非 Git 目录里解析 HEAD~1 会失败 → 内部故障 1；关键是**不是**用法错 2
+      expect(code).not.toBe(2);
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

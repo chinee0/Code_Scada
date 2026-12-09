@@ -29,6 +29,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   'open',
   'no-open',
   'current',
+  'verbose',
 ]);
 
 /** 可重复的取值开关：`--scope a --scope b` 等价于 `--scope a,b`。 */
@@ -98,9 +99,9 @@ const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（零 LLM
 
 用量:
   code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-  code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--include-tests]
+  code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
   code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>]
-  code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>] [--scope <dir>]
+  code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--scope <dir>]
   code-scada mcp    [--root <dir>]
 
 说明:
@@ -233,6 +234,7 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           includeTests,
           configPath,
           json: boolFlag(flags, 'json'),
+          verbose: boolFlag(flags, 'verbose'),
           logger,
         });
       }
@@ -268,11 +270,19 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           process.stdout.write(USAGE);
           return 2;
         }
+        const baseRef = stringFlag(flags, 'base');
+        const current = boolFlag(flags, 'current');
+        if (baseRef !== null && !current) {
+          logger.error('--base 需配合 --current 使用（导出"当前相对某个 ref 的异变"）');
+          return 2;
+        }
         return await runExport({
           root,
           format,
           out: stringFlag(flags, 'out'),
-          current: boolFlag(flags, 'current'),
+          current,
+          baseRef,
+          verbose: boolFlag(flags, 'verbose'),
           includeTests,
           configPath,
           scope,

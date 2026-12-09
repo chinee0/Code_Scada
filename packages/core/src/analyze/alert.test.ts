@@ -362,3 +362,41 @@ describe('AlertEngine · largeFile 文案与排序', () => {
     expect(alerts[0]?.from).toBe('src/huge.ts');
   });
 });
+
+describe('AlertEngine · 按层大文件阈值', () => {
+  const longFile = (lines: number): string => 'const x = 1;\n'.repeat(lines);
+
+  const FILES = {
+    'src/ui/big.ts': longFile(500),
+    'src/core/big.ts': longFile(500),
+  };
+
+  it('ui 层放宽到 600 后，500 行的 ui 文件不再告警；core 层照常', () => {
+    const alerts = evaluate(FILES, {
+      layers: { ui: ['src/ui/'], core: ['src/core/'] },
+      steadyState: { enabled: true, largeFileLoc: 400, largeFileLocByLayer: { ui: 600 } },
+    }).filter((alert) => alert.rule === 'largeFile');
+
+    expect(alerts.map((alert) => alert.from)).toEqual(['src/core/big.ts']);
+    expect(alerts[0]?.message).toContain('超过阈值 400');
+  });
+
+  it('没有按层覆盖时仍用全局阈值', () => {
+    const alerts = evaluate(FILES, {
+      layers: { ui: ['src/ui/'], core: ['src/core/'] },
+      steadyState: { enabled: true, largeFileLoc: 400 },
+    }).filter((alert) => alert.rule === 'largeFile');
+    expect(alerts).toHaveLength(2);
+  });
+
+  it('文案里的阈值是该层实际生效的那个', () => {
+    const alerts = evaluate(
+      { 'src/ui/huge.ts': longFile(700) },
+      {
+        layers: { ui: ['src/ui/'] },
+        steadyState: { enabled: true, largeFileLoc: 400, largeFileLocByLayer: { ui: 600 } },
+      },
+    ).filter((alert) => alert.rule === 'largeFile');
+    expect(alerts[0]?.message).toContain('超过阈值 600');
+  });
+});

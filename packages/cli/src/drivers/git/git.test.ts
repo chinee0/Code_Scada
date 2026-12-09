@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadSnapshotForRef } from '../../session/snapshot-loader.js';
+import { cacheFile } from '../store/snapshot-cache.js';
+import { scadaDir } from '../store/scada-dir.js';
 import { DEFAULT_SAMPLING } from '../../shared/sampling.js';
 import { warnIfScadaNotIgnored } from '../store/scada-dir.js';
 import { readCommitContent } from './reader.js';
@@ -47,6 +49,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 运行态在用户缓存目录：测试也要清干净，别给人留垃圾
+  rmSync(scadaDir(repo), { recursive: true, force: true });
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -130,14 +134,14 @@ describe('Git 读取 · 纯内存且不污染工作区', () => {
     expect(second.fromCache).toBe(true);
     expect(second.snapshot.files.length).toBe(first.snapshot.files.length);
 
-    const cached = readFileSync(join(repo, '.scada', 'cache', `${first.sha}.json`), 'utf8');
+    const cached = readFileSync(cacheFile(repo, first.sha), 'utf8');
     expect(cached).toContain('"schemaVersion": 1');
   });
 
   it('schemaVersion 不匹配时缓存自动失效重算', () => {
     const logger = { info() {}, warn() {}, error() {} };
     const first = loadSnapshotForRef(repo, 'HEAD', DEFAULT_SAMPLING, logger);
-    const cachePath = join(repo, '.scada', 'cache', `${first.sha}.json`);
+    const cachePath = cacheFile(repo, first.sha);
     writeFileSync(cachePath, JSON.stringify({ schemaVersion: 999, root: '', files: [], edges: [] }));
 
     const again = loadSnapshotForRef(repo, 'HEAD', DEFAULT_SAMPLING, logger);
@@ -226,6 +230,7 @@ describe('Git · --root 位于仓库子目录', () => {
   });
 
   afterEach(() => {
+    rmSync(scadaDir(root), { recursive: true, force: true });
     rmSync(root, { recursive: true, force: true });
   });
 

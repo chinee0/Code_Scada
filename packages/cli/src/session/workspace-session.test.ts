@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { findGitRoot } from '../drivers/git/repo.js';
-import { warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
+import { journalFile, scadaDir, warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
+import { cacheFile } from '../drivers/store/snapshot-cache.js';
 import { JournalError, readJournalEntries } from '../drivers/store/journal.js';
 import { startWatcher } from '../drivers/watcher/watcher.js';
 import { DEFAULT_SAMPLING } from '../shared/sampling.js';
@@ -27,6 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  rmSync(scadaDir(root), { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -132,7 +134,9 @@ describe('运行期 · 有 Git 时基线是 HEAD', () => {
     const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
     const sha = runtime.state.baseline.sha;
     expect(sha).not.toBeNull();
-    expect(existsSync(join(root, '.scada', 'cache', `${String(sha)}.json`))).toBe(true);
+    expect(existsSync(cacheFile(root, String(sha)))).toBe(true);
+    // 运行态落在用户缓存目录，目标仓库零写入
+    expect(existsSync(join(root, '.scada'))).toBe(false);
     expect(git(['status', '--porcelain']).trim()).toBe('');
   });
 });
@@ -239,7 +243,8 @@ describe('运行期 · 意图通道', () => {
     expect(stored).toHaveLength(1);
     expect(stored[0]?.feature).toBe('加入 b 常量');
     expect(stored[0]?.delta.summary).toContain('新增 1 个文件');
-    expect(readFileSync(join(root, '.scada', 'journal.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(readFileSync(journalFile(root), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(existsSync(join(root, '.scada'))).toBe(false);
   });
 
   it('空 feature / 空 measures 被拒绝', () => {
@@ -284,6 +289,7 @@ describe('运行期 · 子树聚焦与诊断', () => {
   });
 
   afterEach(() => {
+    if (dir !== '') rmSync(scadaDir(dir), { recursive: true, force: true });
     if (dir !== '') rmSync(dir, { recursive: true, force: true });
   });
 
@@ -348,6 +354,7 @@ describe('运行期 · --root 位于仓库子目录', () => {
   });
 
   afterEach(() => {
+    rmSync(scadaDir(repoRoot), { recursive: true, force: true });
     rmSync(repoRoot, { recursive: true, force: true });
   });
 
@@ -423,6 +430,7 @@ describe('store · .gitignore 向上检查', () => {
   });
 
   afterEach(() => {
+    rmSync(scadaDir(repoRoot), { recursive: true, force: true });
     rmSync(repoRoot, { recursive: true, force: true });
   });
 

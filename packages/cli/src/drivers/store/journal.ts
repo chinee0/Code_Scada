@@ -69,7 +69,7 @@ export function appendJournalEntry(root: string, entry: JournalEntry): void {
 
 /** 读全部条目。损坏的行跳过而不是整体失败——日志是追加写的，半行是常态。 */
 export function readJournalEntries(root: string): JournalEntry[] {
-  const file = join(scadaDir(root), 'journal.jsonl');
+  const file = journalFile(root);
   if (!existsSync(file)) return [];
   const entries: JournalEntry[] = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {

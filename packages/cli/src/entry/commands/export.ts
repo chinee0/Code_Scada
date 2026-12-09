@@ -23,6 +23,10 @@ export interface ExportOptions {
   readonly scope: readonly string[];
   /** 显式 tsconfig（--tsconfig）；null 表示从 root 逐级向上查找。 */
   readonly tsconfigPath: string | null;
+  /** 对比基准（--base，只在 --current 下有意义）。 */
+  readonly baseRef: string | null;
+  /** 附上合法跨层标注与更详细的列表。 */
+  readonly verbose: boolean;
   readonly logger: Logger;
 }
 
@@ -39,7 +43,11 @@ function emit(text: string, out: string | null, logger: Logger): void {
 export async function runExport(options: ExportOptions): Promise<number> {
   if (!options.current) {
     // 存档导出不需要快照，避免为了一次导出全量扫仓库。
-    emit(renderJournalReport(options.root, options.format), options.out, options.logger);
+    emit(
+      renderJournalReport(options.root, options.format, { verbose: options.verbose }),
+      options.out,
+      options.logger,
+    );
     return 0;
   }
 
@@ -51,7 +59,12 @@ export async function runExport(options: ExportOptions): Promise<number> {
     tsconfigPath: options.tsconfigPath,
     logger: options.logger,
   });
-  const report = runtime.exportReport({ format: options.format, scope: 'current' });
+  const report = runtime.exportReport({
+    format: options.format,
+    scope: 'current',
+    baseRef: options.baseRef,
+    verbose: options.verbose,
+  });
   emit(report.body, options.out, options.logger);
   return 0;
 }

@@ -10,7 +10,7 @@ import type { Alert, LayerProjection, RefLabel, Snapshot, StructuralDelta } from
 
 import type { GitStatus } from '../drivers/git/repo.js';
 import type { Logger } from '../shared/log.js';
-import type { SamplingOptions } from '../shared/sampling.js';
+import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
 
 export interface SessionOptions {
   /** 采样根绝对路径。 */
@@ -46,6 +46,8 @@ export interface SessionState {
   readonly baseline: BaselineInfo;
   /** 采样/解析层面的可操作提示（如“疑似路径别名未加载”）。空数组表示一切正常。 */
   readonly diagnostics: readonly string[];
+  /** 采样边界统计（report 头部用）；老服务工作区缺省 null。 */
+  readonly samplingStats: SamplingStats | null;
 }
 
 export type StateListener = (state: SessionState) => void;

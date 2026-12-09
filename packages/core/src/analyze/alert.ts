@@ -257,17 +257,22 @@ export function evaluateAlerts(input: AlertInput): Alert[] {
   /* ---- 稳态观测：大文件 ---- */
   if (config.steadyState.enabled) {
     for (const file of snapshot.files) {
-      if (file.loc < config.steadyState.largeFileLoc) continue;
+      const layer = fileLayer[file.path] ?? null;
+      // 按层阈值：聚合层（ui / drivers 之类）天然比叶子层大，一刀切会天天误伤。
+      const threshold =
+        (layer !== null ? config.steadyState.largeFileLocByLayer[layer] : undefined) ??
+        config.steadyState.largeFileLoc;
+      if (file.loc < threshold) continue;
       alerts.push({
         rule: 'largeFile',
         severity: 'amber',
         from: file.path,
         to: null,
         line: null,
-        layerFrom: fileLayer[file.path] ?? null,
+        layerFrom: layer,
         layerTo: null,
         // 带上文件名：面板里几十条 largeFile 时，"文件 402 行"根本分不清是哪个。
-        message: `${basename(file.path)} 共 ${file.loc} 行，超过阈值 ${config.steadyState.largeFileLoc}`,
+        message: `${basename(file.path)} 共 ${file.loc} 行，超过阈值 ${threshold}`,
         // 仅供排序/展示；**不进 alertKey**，所以 401 → 402 行不会让告警"重刷"。
         loc: file.loc,
       });

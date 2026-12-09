@@ -245,6 +245,8 @@ export interface ScadaConfigInput {
   readonly steadyState?: {
     readonly enabled?: boolean;
     readonly largeFileLoc?: number;
+    /** 按层覆盖大文件阈值；键是层名，值是行数。未列出的层仍用 `largeFileLoc`。 */
+    readonly largeFileLocByLayer?: Readonly<Record<string, number>>;
   };
 }
 
@@ -268,6 +270,7 @@ export interface ResolvedConfig {
   readonly steadyState: {
     readonly enabled: boolean;
     readonly largeFileLoc: number;
+    readonly largeFileLocByLayer: Readonly<Record<string, number>>;
   };
 }
 

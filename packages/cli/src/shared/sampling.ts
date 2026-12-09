@@ -146,12 +146,44 @@ export function shouldSample(relPath: string, options: SamplingOptions = DEFAULT
  *
  * 只有 `packages/cli` 允许读盘；core 收到的永远是这张内存 Map。
  */
+export interface SamplingStats {
+  readonly sampled: number;
+  /** 因为是测试文件/测试目录而被跳过（且未开 `--include-tests`）。 */
+  readonly excludedTests: number;
+  /** 因为 `exclude` 规则或 include 前缀不匹配而跳过。 */
+  readonly excludedByRule: number;
+  /** 因 `--scope` / `sampling.include` 剪枝跳过的目录前缀（升序去重，不递归进入）。 */
+  readonly prunedDirs: readonly string[];
+}
+
+/**
+ * 递归扫描工作区，返回 `相对路径(POSIX) → 源码文本`。
+ *
+ * 只有 `packages/cli` 允许读盘；core 收到的永远是这张内存 Map。
+ */
 export function collectWorkspaceFiles(
   root: string,
   options: SamplingOptions = DEFAULT_SAMPLING,
 ): Map<string, string> {
+  return collectWorkspaceFilesWithStats(root, options).files;
+}
+
+/**
+ * 带统计的扫描。
+ *
+ * 两条性能约束（别为了数字好看牺牲它们）：
+ * 1. **不取消目录剪枝**——scope 之外的目录只记一个前缀，绝不递归进去数文件；
+ * 2. 统计只在**已经遍历到的目录内**做，不额外多扫一遍磁盘。
+ */
+export function collectWorkspaceFilesWithStats(
+  root: string,
+  options: SamplingOptions = DEFAULT_SAMPLING,
+): { readonly files: Map<string, string>; readonly stats: SamplingStats } {
   const files = new Map<string, string>();
   const prefixes = (options.include ?? []).map(normalizeIncludePrefix).filter((entry) => entry !== '');
+  const pruned = new Set<string>();
+  let excludedTests = 0;
+  let excludedByRule = 0;
 
   /** 这个目录还可能包含 include 目标吗？不可能就直接剪枝，别在大仓里白扫几万目录。 */
   const mayContainIncluded = (relativeDir: string): boolean => {
@@ -176,12 +208,28 @@ export function collectWorkspaceFiles(
       if (entry.isDirectory()) {
         if (DEFAULT_EXCLUDED_DIRS.includes(entry.name)) continue;
         if (options.exclude.includes(entry.name)) continue;
-        if (!mayContainIncluded(relative)) continue;
+        if (!mayContainIncluded(relative)) {
+          pruned.add(relative);
+          continue;
+        }
         walk(join(absoluteDir, entry.name), relative);
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!shouldSample(relative, options)) continue;
+      if (!isSourceFile(relative)) continue; // 非源码（md/json）不算"被排除"，本来就不是采样对象
+
+      if (!matchesInclude(relative, options.include)) {
+        excludedByRule += 1;
+        continue;
+      }
+      if (isExcludedPath(relative, options.exclude)) {
+        excludedByRule += 1;
+        continue;
+      }
+      if (!options.includeTests && (isTestFile(relative) || isInTestDir(relative))) {
+        excludedTests += 1;
+        continue;
+      }
       try {
         files.set(relative, readFileSync(join(absoluteDir, entry.name), 'utf8'));
       } catch {
@@ -190,5 +238,14 @@ export function collectWorkspaceFiles(
     }
   };
   walk(root, '');
-  return files;
+
+  return {
+    files,
+    stats: {
+      sampled: files.size,
+      excludedTests,
+      excludedByRule,
+      prunedDirs: [...pruned].sort(),
+    },
+  };
 }

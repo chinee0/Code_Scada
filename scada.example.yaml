@@ -50,6 +50,9 @@ rules:
 steadyState:
   enabled: true
   largeFileLoc: 400
+  # 按层放宽阈值：聚合层（ui / drivers 这种"一文件夹一层"的）天然比叶子层大，
+  # 一刀切会天天误伤；未列出的层仍用上面的全局值。
+  # largeFileLocByLayer: { ui: 600 }
 
 # 采样口径（可选）。默认全仓、不含测试。
 sampling:
