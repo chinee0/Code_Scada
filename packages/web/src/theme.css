@@ -164,6 +164,13 @@ button.danger:hover {
 .canvas {
   position: absolute;
   inset: 0;
+  /* 可拖拽：中键 / 左键拖动都是平移画布（图元已被 autoungrabify 锁住，拖不动） */
+  cursor: grab;
+}
+
+.canvas:active,
+.canvas.is-panning {
+  cursor: grabbing;
 }
 
 .canvas-hint {
@@ -463,4 +470,39 @@ button.danger:hover {
 }
 .alert-group:hover {
   color: var(--text);
+}
+
+/* ---------- 画布缩放控件（左下角） ---------- */
+.zoom-controls {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(11, 15, 20, 0.72);
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  pointer-events: auto;
+}
+
+.zoom-controls button {
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.zoom-controls button:hover {
+  color: var(--text);
+  border-color: var(--border-soft);
+  background: rgba(56, 189, 248, 0.08);
 }

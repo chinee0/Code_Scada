@@ -17,6 +17,7 @@ import { useEffect, useRef } from 'react';
 
 import type { GraphModel } from '../graph/model';
 import { DIMENSIONS, applyEdgeRoute, buildElements } from '../graph/elements';
+import { MAX_ZOOM, MIN_ZOOM, attachViewportControls, zoomAroundCenter } from './viewport';
 import { GRAPH_STYLES } from '../graph/styles';
 import { createLayoutWorker, fallbackLayout } from '../graph/layout';
 import type { EdgeRoute, LayoutDirection, LayoutRequest, LayoutResponse, Point } from '../graph/layout';
@@ -118,11 +119,19 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
       elements: [],
       style: GRAPH_STYLES,
       layout: { name: 'preset' },
-      wheelSensitivity: 0.15,
-      minZoom: 0.12,
-      maxZoom: 2.5,
+      // 滚轮交给 viewport.ts 接管（Cytoscape 的 wheelSensitivity 归一化后再乘系数，
+      // 一格只缩 0.4%，还会打 warn）。这里关掉它自带的缩放监听，避免双重处理。
+      userZoomingEnabled: false,
+      // 锁定 ELK 算好的坐标：左键按在节点/包裹块上拖动时不该把图元拖偏，
+      // 否则会把 round-segments 正交走线拉断、和避障折点对不上。
+      autoungrabify: true,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
       boxSelectionEnabled: false,
     });
+
+    // 原生滚轮缩放 + 中键平移。清理必须早于 cy.destroy()。
+    const detachViewport = attachViewportControls(container, cy);
 
     cy.on('tap', 'node', (event) => {
       const id = String(event.target.id());
@@ -141,6 +150,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
 
     cyRef.current = cy;
     return () => {
+      detachViewport();
       cy.destroy();
       cyRef.current = null;
     };
@@ -185,6 +195,9 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
         routes,
       ) as unknown as ElementDefinition[];
       cy.add(elements);
+      // 关键：只有所有节点（含 compound 父容器）都可平移，左键按在图元上才穿透成平移画布。
+      // 单击不拖动时 tap 仍然照常触发选中/下钻，语义不变。
+      cy.elements().panify();
 
       // 把 elk 算好的避障折点逐条套到边上：有路由就走 round-segments，没有就退回 taxi。
       for (const edge of graph.edges) {
@@ -260,5 +273,39 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
     [],
   );
 
-  return <div className="canvas" ref={containerRef} />;
+  return (
+    <>
+      <div className="canvas" ref={containerRef} />
+      {/* 必须与 .canvas 同级：Cytoscape 会清空并接管 containerRef 内部。 */}
+      <div className="zoom-controls" aria-label="画布缩放控制">
+        <button
+          type="button"
+          title="缩小"
+          onClick={() => {
+            if (cyRef.current !== null) zoomAroundCenter(cyRef.current, 1 / 1.25);
+          }}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          title="放大"
+          onClick={() => {
+            if (cyRef.current !== null) zoomAroundCenter(cyRef.current, 1.25);
+          }}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          title="适应画布"
+          onClick={() => {
+            cyRef.current?.fit(undefined, 56);
+          }}
+        >
+          适应
+        </button>
+      </div>
+    </>
+  );
 }

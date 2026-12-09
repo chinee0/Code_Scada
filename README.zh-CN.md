@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-302%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-316%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -336,7 +336,7 @@ packages/
 pnpm install
 pnpm build       # 构建 core / web (Vite + 清理校验) / cli，并拷贝静态资源进 cli/dist/web
 pnpm typecheck   # 对三个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（26 文件 / 302 用例通过）
+pnpm test        # 运行 Vitest 全量单测（27 文件 / 316 用例通过）
 ```
 
 ---
