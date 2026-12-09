@@ -1,0 +1,264 @@
+/**
+ * Cytoscape 画布。
+ *
+ * 三个结构决策：
+ * 1. **包裹块**用 compound node：目录/层是父节点，文件挂 `parent`，位置与尺寸由 Cytoscape 撑开；
+ * 2. **布局**由 Worker 里的 elkjs 层级布局算好，画布只按 `preset` 摆放（确定性）；
+ * 3. **边**用 `taxi` 正交折线，横向布局时走 rightward，纵向时走 downward——斜线是"看不清"的元凶。
+ *
+ * 两个必须分开的副作用：
+ * - **布局**只依赖 `graph` 与方向：点选/聚焦绝不能让图重排，否则用户调好的视角会被 `fit()` 弹回去；
+ * - **高亮**只依赖 `selectedId` 与焦点：只切 class，不碰布局与视口。
+ */
+
+import cytoscape from 'cytoscape';
+import type { Core, ElementDefinition } from 'cytoscape';
+import { useEffect, useRef } from 'react';
+
+import type { GraphModel } from '../graph/model';
+import { DIMENSIONS, applyEdgeRoute, buildElements } from '../graph/elements';
+import { GRAPH_STYLES } from '../graph/styles';
+import { createLayoutWorker, fallbackLayout } from '../graph/layout';
+import type { EdgeRoute, LayoutDirection, LayoutRequest, LayoutResponse, Point } from '../graph/layout';
+
+interface CanvasProps {
+  readonly graph: GraphModel;
+  readonly selectedId: string | null;
+  readonly direction: LayoutDirection;
+  readonly onSelectNode: (id: string) => void;
+  readonly onBackground: () => void;
+}
+
+
+/**
+ * 点击某个节点后保持明亮的集合。
+ *
+ * 容器要特殊处理：点一个包裹块时，块内**所有文件**都该保持明亮——
+ * 否则用户点"ui 层"只会看到一个空框，块里的文件全被淡掉了。
+ */
+function focusSetFor(cy: Core, id: string): Set<string> {
+  const keep = new Set<string>([id]);
+  const node = cy.getElementById(id);
+  if (node.length === 0) return keep;
+
+  const members: Array<{ id: () => string; ancestors: () => { forEach: (fn: (ele: { id: () => string }) => void) => void } }> = [];
+  node.forEach((element) => {
+    members.push(element);
+  });
+  if (node.isParent()) {
+    node.descendants().forEach((descendant) => {
+      members.push(descendant);
+    });
+  }
+
+  for (const member of members) {
+    keep.add(member.id());
+    member.ancestors().forEach((ancestor) => {
+      keep.add(ancestor.id());
+    });
+  }
+  // 直接邻居（上/下游）连同它们的祖先一起保留，才能看出"这条线连到哪"。
+  for (const member of members) {
+    cy.getElementById(member.id())
+      .neighborhood('node')
+      .forEach((neighbor) => {
+        keep.add(neighbor.id());
+        neighbor.ancestors().forEach((ancestor) => {
+          keep.add(ancestor.id());
+        });
+      });
+  }
+  return keep;
+}
+
+function applyFocus(cy: Core, id: string | null): void {
+  if (id === null) {
+    cy.elements().removeClass('dimmed focused');
+    return;
+  }
+  const keep = focusSetFor(cy, id);
+  cy.elements().forEach((element) => {
+    const elementId = element.id();
+    let visible: boolean;
+    if (keep.has(elementId)) {
+      visible = true;
+    } else if (element.isEdge()) {
+      // 边只有在两端都还亮着时才保留，否则会横穿一堆淡出节点，很脏。
+      const endpoints = element.connectedNodes();
+      visible =
+        endpoints.length >= 2 &&
+        keep.has(String(endpoints[0]?.id())) &&
+        keep.has(String(endpoints[1]?.id()));
+    } else {
+      visible = false;
+    }
+    element.toggleClass('dimmed', !visible);
+    element.toggleClass('focused', elementId === id);
+  });
+}
+
+export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground }: CanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const cyRef = useRef<Core | null>(null);
+  const workerRef = useRef<Worker | null>(null);
+  const requestSeq = useRef(0);
+  const focusedRef = useRef<string | null>(null);
+  const selectedRef = useRef<string | null>(selectedId);
+  selectedRef.current = selectedId;
+
+  const handlers = useRef({ onSelectNode, onBackground });
+  handlers.current = { onSelectNode, onBackground };
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container === null) return undefined;
+
+    const cy = cytoscape({
+      container,
+      elements: [],
+      style: GRAPH_STYLES,
+      layout: { name: 'preset' },
+      wheelSensitivity: 0.15,
+      minZoom: 0.12,
+      maxZoom: 2.5,
+      boxSelectionEnabled: false,
+    });
+
+    cy.on('tap', 'node', (event) => {
+      const id = String(event.target.id());
+      // 容器被点到也算"聚焦它这一块"，不是错误操作。
+      focusedRef.current = id;
+      applyFocus(cy, id);
+      handlers.current.onSelectNode(id);
+    });
+    cy.on('tap', (event) => {
+      if (event.target !== cy) return;
+      // 点空白只取消焦点，**不**把用户踢回 L1（返回 L1 只走面包屑 / 顶栏）。
+      focusedRef.current = null;
+      applyFocus(cy, null);
+      handlers.current.onBackground();
+    });
+
+    cyRef.current = cy;
+    return () => {
+      cy.destroy();
+      cyRef.current = null;
+    };
+  }, []);
+
+  // 布局：只依赖 graph 与方向。
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (cy === null) return undefined;
+
+    requestSeq.current += 1;
+    const request: LayoutRequest = {
+      requestId: requestSeq.current,
+      direction,
+      // 注意：这里**不再传 isContainer**。谁有子节点由 parent 引用关系推导，
+      // 从协议层消除"L1 的层节点被误当容器"这类错。
+      nodes: graph.nodes.map((node) => ({
+        id: node.id,
+        parent: node.parent,
+        width: DIMENSIONS[node.kind].w,
+        height: DIMENSIONS[node.kind].h,
+      })),
+      edges: graph.edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+      })),
+    };
+
+    const apply = (
+      positions: Readonly<Record<string, Point>>,
+      routes: Readonly<Record<string, EdgeRoute>> = {},
+    ): void => {
+      cy.elements().remove();
+      focusedRef.current = null;
+      if (graph.nodes.length === 0) return;
+
+      const elements = buildElements(
+        graph,
+        positions,
+        selectedRef.current,
+        routes,
+      ) as unknown as ElementDefinition[];
+      cy.add(elements);
+
+      // 把 elk 算好的避障折点逐条套到边上：有路由就走 round-segments，没有就退回 taxi。
+      for (const edge of graph.edges) {
+        // 自环没有可用路由（零向量），走 styles 里的平滑自环
+        if (edge.source === edge.target) continue;
+        const route = routes[edge.id];
+        if (route === undefined) continue;
+        const source = positions[edge.source];
+        const target = positions[edge.target];
+        if (source === undefined || target === undefined) continue;
+        applyEdgeRoute(cy.getElementById(edge.id), route, source, target);
+      }
+      cy.style()
+        .selector('edge')
+        .style({ 'taxi-direction': direction === 'RIGHT' ? 'rightward' : 'downward' })
+        .update();
+      cy.layout({ name: 'preset', fit: false }).run();
+      cy.fit(undefined, 56);
+    };
+
+    const worker = workerRef.current ?? (workerRef.current = createLayoutWorker());
+    if (worker === null) {
+      apply(fallbackLayout(request).positions, {});
+      return undefined;
+    }
+
+    const onMessage = (event: MessageEvent<LayoutResponse>): void => {
+      const response = event.data;
+      if (response.requestId !== request.requestId) return;
+      // 布局失败（elk 报错）时退化为网格，宁可丑也不能空。
+      const usable = Object.keys(response.positions).length > 0;
+      const positions = usable ? response.positions : fallbackLayout(request).positions;
+      // 布局失败时没有路由点，边会退回 taxi 正交走线。
+      apply(positions, usable ? response.edgeRoutes : {});
+    };
+
+    // Worker 起不来 / 脚本 404 / 语法错误：必须立刻退回网格，
+    // 否则画布会永久空白，而用户只会看到"这工具没反应"。
+    const onError = (event: Event | MessageEvent): void => {
+      console.error('[canvas] 布局 Worker 失败，退回网格布局', event);
+      apply(fallbackLayout(request).positions, {});
+      worker.terminate();
+      workerRef.current = null;
+    };
+
+    worker.addEventListener('message', onMessage);
+    worker.addEventListener('error', onError);
+    worker.addEventListener('messageerror', onError);
+    worker.postMessage(request);
+
+    return () => {
+      worker.removeEventListener('message', onMessage);
+      worker.removeEventListener('error', onError);
+      worker.removeEventListener('messageerror', onError);
+    };
+  }, [graph, direction]);
+
+  // 高亮：只依赖 selectedId，不碰布局与视口。
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (cy === null) return;
+    cy.nodes().forEach((node) => {
+      node.toggleClass('selected', node.id() === selectedId);
+    });
+  }, [selectedId]);
+
+  // 卸载时真正释放 Worker 线程。
+  useEffect(
+    () => () => {
+      workerRef.current?.terminate();
+      workerRef.current = null;
+    },
+    [],
+  );
+
+  return <div className="canvas" ref={containerRef} />;
+}

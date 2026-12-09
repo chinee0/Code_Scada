@@ -1,1 +1,340 @@
-# Code_Scada
+<div align="center">
+
+# Code SCADA
+
+**Deterministic, Zero-LLM, Zero-Gate Software Architecture DSP & Live Telemetry Console**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#three-hard-guarantees)
+[![Tests](https://img.shields.io/badge/Tests-269%20passing-22c55e)](#development)
+
+**English** · [简体中文](./README.zh-CN.md)
+
+[Quick Start](#quick-start) · [Visual Showcase](#visual-showcase) · [CLI](#cli-commands) · [`scada.yaml`](#configuration-scadayaml) · [Agent & MCP](#agent-telemetry--mcp-integration) · [HTTP / WS API](#http--websocket-api)
+
+<br />
+
+<img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 Architecture Overview" width="100%" />
+
+<sub><em>Code SCADA monitoring its own 3-package, 13-layer unidirectional architecture (<code>71 files</code>, <code>0 red alerts</code>, <code>0 amber alerts</code>) with ELK orthogonal obstacle-avoidance routing.</em></sub>
+
+</div>
+
+---
+
+## Why Code SCADA
+
+AI coding assistants can modify dozens of files in a single afternoon. Humans rarely have time to inspect every line of every diff, so silent architectural erosion often surfaces weeks later—when untangling circular dependencies or cross-layer shortcuts costs more than writing the feature from scratch.
+
+Existing tools leave distinct gaps:
+
+| Approach | What's Missing |
+|---|---|
+| **Hand-drawn diagrams** | Drift out of date quickly; unstable node IDs make cross-version diffing impossible |
+| **Generic code maps** | Show *"what exists right now"*, not *"what structurally changed"* or *"did this break layer boundaries"* |
+| **Architecture CI linters** | Fail builds with text errors, without an interactive visual topology to see *where* or *why* |
+| **LLM-generated diagrams / summaries** | Non-deterministic and guessed edges; cannot serve as engineering evidence |
+
+Code SCADA integrates three capabilities into one live console: **readable visual topology + real-time semantic delta + ISA-101 exception lighting**—without blocking your workflow.
+
+---
+
+## Three Hard Guarantees
+
+1. **Zero-LLM Core** — Never calls any LLM API or guesses edges. All dependencies and declarations come from the native TypeScript Compiler API (`ts.createSourceFile`), and all delta summaries are rendered from deterministic structural event templates. Snapshots are strictly byte-identical across repeated runs (no timestamps, no projected layers stored inside snapshot facts, POSIX `/` paths, deterministic ascending sorting).
+2. **Zero-Gate (Illuminate, Never Block)** — Architecture rules drive visual signals (`red` / `amber`) only. Alerts **never** emit non-zero exit codes or fail `dev`, builds, or CI.
+3. **Zero Git Working-Tree Mutation** — Historical inspection uses a strict read-only Git command allowlist (`git ls-tree` + `git show`) in memory and caches snapshots under `.scada/cache/`. Never invokes `git checkout`, `git stash`, or `git worktree`.
+
+---
+
+## Core Capabilities
+
+- **Fast Incremental DSP Sampling**: File-level `ts.createSourceFile` AST parsing with `tsconfig` `baseUrl`/`paths`, NodeNext `.js`→`.ts` mapping, `export ... from` re-exports, and accurate `import type` / inline `type` classification. Function-valued `const Foo = () => {}` declarations classify as `function` so `fileKinds` rules catch them reliably.
+- **ISA-101 Exception-Driven Drill-Down**:
+  - **L1 Layer Overview** (default landing view): Keeps healthy layers calm in low-contrast slate; illuminates red alerts, amber notices, and active changes with ELK orthogonal `round-segments` routing and spaced ports.
+  - **L2 Subdirectory Compound View**: Click any layer to inspect subdirectory compound blocks and intra-layer file dependencies.
+  - **L3 File Inspector & Editor Jump**: Click any file to highlight its immediate neighbors/ancestors without resetting your camera zoom, inspect top-level declarations and imports, and jump straight to `file:line` in VS Code / Cursor / IDEA via a decoupled `HostBridge`.
+  - **Full Panorama View**: Toggle **Panorama** (`全景`) to view nested `Layer > Subdirectory > File` containers across the entire repository and pinpoint exact cross-layer edges.
+- **Dual-Channel Telemetry (`Objective DSP` vs. `Subjective Intent`)**: Any external agent or script can push `{ feature, measures, notes?, actor? }` via CLI, HTTP, or MCP. The server binds that claimed intent to the exact `StructuralDelta` observed at that moment and appends a record to `.scada/journal.jsonl`.
+- **Dual Time-Scales**: Watch live uncommitted edits via `fs.watch` + WebSocket push, or compare any local Git commits, tags, and branches right inside the canvas (with MD / JSON report export).
+- **Zero-Config Ready + Optional `scada.yaml`**: Runs out of the box on any TypeScript/ESM repository by inferring layers from directory structure and running built-in steady-state checks (runtime cycles & large files). Add `scada.yaml` to enforce custom layers, allowlists, forbidden boundaries, and `fileKinds` rules.
+
+---
+
+## Visual Showcase
+
+### L2 Directory Compound Grouping & L3 File Inspector
+
+Drilling into `cli-entry` organizes files into clean directory blocks (`(层根)`, `entry`, `entry/commands`, `entry/http`, `entry/mcp`). Selecting `cli.ts` highlights its immediate callers/callees and opens the L3 declaration and dependency inspector on the right without resetting viewport zoom:
+
+<img src="./docs/assets/drilldown-l2-l3.png" alt="Code SCADA L2 Compound View and L3 File Inspector" width="100%" />
+
+### Full Monorepo Panorama (`Layer > Subdirectory > File`)
+
+Two-level nested compound layout across all 3 packages, 13 layers, and 71 source files of Code SCADA itself, with orthogonal obstacle-avoidance bus routing:
+
+<img src="./docs/assets/panorama-all.png" alt="Code SCADA Full Monorepo Panorama" width="100%" />
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Input["Read-Only Inputs"]
+    SRC["Working Tree<br/>(fs.watch)"]
+    GIT["Git History<br/>(ls-tree / show)"]
+    CFG["scada.yaml<br/>(Optional)"]
+    AGT["External Agent / Script<br/>(Intent Push)"]
+  end
+
+  subgraph Core["packages/core (Pure DSP Kernel · Zero I/O · Zero LLM)"]
+    ADP["TsAdapter<br/>ts.createSourceFile"]
+    CAN["Canonicalizer<br/>POSIX + Stable Sort"]
+    SNAP["Snapshot<br/>files[] + edges[]"]
+    PROJ["LayerProjector<br/>path to layer"]
+    DIFF["DiffEngine<br/>StructuralDelta"]
+    ALRT["AlertEngine<br/>Lights Only"]
+  end
+
+  subgraph Runtime["packages/cli (Local Runtime & Telemetry)"]
+    WCH["Watcher + WS"]
+    GRD["GitReader + .scada/cache"]
+    SRV["HTTP Server + Static Host"]
+    JNL["Journal Store<br/>.scada/journal.jsonl"]
+    MCP["Thin MCP Stdio"]
+  end
+
+  subgraph Web["packages/web (ISA-101 Dashboard)"]
+    UI["L1 / L2 / L3 / Panorama<br/>Cytoscape + ELK Worker"]
+    HB["HostBridge<br/>vscode:// URI"]
+  end
+
+  SRC --> WCH --> ADP
+  GIT --> GRD --> ADP
+  ADP --> CAN --> SNAP
+  SNAP --> PROJ
+  SNAP --> DIFF
+  PROJ --> DIFF
+  PROJ --> ALRT
+  CFG -.-> PROJ
+  CFG -.-> ALRT
+  DIFF -->|"Live StructuralDelta"| JNL
+  AGT -->|"HTTP / CLI / MCP"| SRV
+  AGT -.-> MCP -.-> JNL
+  SRV --> JNL
+  PROJ --> SRV
+  DIFF --> SRV
+  ALRT --> SRV
+  SRV -->|"HTTP + WS"| UI
+  UI -->|"openInEditor"| HB
+```
+
+---
+
+## Quick Start
+
+> **Note**: Pre-published npm packages are not distributed yet—run directly from source with Node.js `>=20.11` and `pnpm`.
+
+```bash
+git clone https://github.com/chinee0/Code_Scada.git
+cd Code_Scada
+pnpm install
+pnpm build
+
+# 1) Monitor any local TypeScript project (works zero-config out of the box)
+node packages/cli/dist/bin.js dev --root /path/to/your-ts-repo
+
+# 2) Or inspect Code SCADA's own architecture immediately
+node packages/cli/dist/bin.js dev --root .
+```
+
+Open **[http://127.0.0.1:6205](http://127.0.0.1:6205)** in your browser. Edit any source file and watch the topology and delta counters update live.
+
+---
+
+## CLI Commands
+
+```bash
+code-scada dev    [--root <dir>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada diff   <base> [head] [--root <dir>] [--json] [--include-tests]
+code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>]
+code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>]
+code-scada mcp    [--root <dir>]
+```
+
+- **`dev`**: Starts the recursive file watcher, local HTTP/WS server (default port `6205`), and static dashboard. Pass `--mcp` to run exclusively in MCP stdio mode (no HTTP server).
+- **`diff <base> [head]`**: Computes semantic structural delta between two Git refs (or `base` vs. live `workspace` when `head` is omitted) without touching your working tree.
+- **`report`**: Records an intent entry. Auto-detects a running `dev` server on the matching `localRoot` (to broadcast over WS) or falls back to appending `.scada/journal.jsonl` directly.
+- **`export`**: Exports the recorded Journal (`journal.jsonl`) or live workspace delta (`--current`) as Markdown or JSON.
+- **`mcp`**: Runs the JSON-RPC 2.0 MCP server over `stdin`/`stdout` (all diagnostics strictly write to `stderr`).
+- **Exit Codes**: `0` success (always `0` regardless of architecture alerts), `2` invalid arguments or invalid `--root`, `1` internal runtime error.
+
+---
+
+## Configuration (`scada.yaml`)
+
+Place an optional `scada.yaml` at your repository root (see [scada.yaml](./scada.yaml) and [scada.example.yaml](./scada.example.yaml)):
+
+```yaml
+layers:
+  ui: ['src/ui/']
+  session: ['src/session/']
+  core: ['src/core/']
+  state: ['src/state/']
+
+rules:
+  # Allowlist: only listed cross-layer directions are allowed.
+  # Same-layer imports are always allowed implicitly.
+  allowed:
+    - { from: ui, to: [state, core] }
+    - { from: session, to: [core, state] }
+    - { from: core, to: [state] }
+
+  # Explicit forbidden rules (higher priority than allowed; carry human rationale)
+  forbidden:
+    - { from: ui, to: [session], reason: 'ui must not import session directly' }
+
+  # Checks file-level runtime import cycles (excludes type-only) and layer cycles
+  noCycles: true
+
+  # Inspects top-level AST declarations without re-reading source files
+  # Note: `const fn = () => {}` is classified as `function`, not `const`
+  fileKinds:
+    - { pattern: 'define_*.ts', allow: [const, function], forbid: [class] }
+    - { pattern: 'type_*.ts', allow: [interface, type], forbid: [const, function, class] }
+
+  # Set to true to also trigger red cross-layer alerts for `import type`
+  typeOnlyCrossLayer: false
+
+  # Handling for internal files outside configured layers: 'notice' (amber) | 'silent'
+  unlayered: notice
+
+steadyState:
+  enabled: true
+  largeFileLoc: 400
+
+sampling:
+  includeTests: false     # Default excludes *.test.*, *.spec.*, __tests__/, *.min.js, *.bundle.js
+  exclude: ['scripts']
+```
+
+### Conservative Alert Semantics
+
+- Only resolved `confidence: "certain"` internal edges trigger cross-layer alerts; unresolved imports render as dashed lines without alerts.
+- External dependencies (`node_modules` / `node:*`) never trigger cross-layer alerts.
+- Pure type imports (`import type { A }`, `import { type A }`, `export type { A } from`) do not trigger cross-layer red alerts or runtime cycle alerts by default.
+
+---
+
+## Agent Telemetry & MCP Integration
+
+External coding agents and scripts share the exact same backend binding logic through three entrypoints:
+
+### 1. CLI
+
+```bash
+node packages/cli/dist/bin.js report \
+  --root /path/to/repo \
+  --feature "Add session recovery" \
+  --measures "Added 2 helpers in session/ and wired UI trigger" \
+  --actor "coding-agent"
+```
+
+### 2. HTTP (`POST /api/journal`)
+
+```bash
+curl -X POST http://127.0.0.1:6205/api/journal \
+  -H "content-type: application/json" \
+  -d '{"feature":"Add session recovery","measures":"Updated 3 files in session/","actor":"coding-agent"}'
+```
+
+Returns HTTP `201` with the persisted journal entry containing the automatically captured `StructuralDelta`.
+
+### 3. MCP Server (`stdio`)
+
+Configure any MCP-compatible client:
+
+```json
+{
+  "mcpServers": {
+    "code-scada": {
+      "command": "node",
+      "args": ["/path/to/Code_Scada/packages/cli/dist/bin.js", "mcp", "--root", "/path/to/your-ts-repo"]
+    }
+  }
+}
+```
+
+Exposed MCP tools:
+- `get_architecture_state`: Refreshes the workspace snapshot in memory and returns compact layer stats, active alerts, and current `StructuralDelta`.
+- `report_change`: Refreshes the snapshot, binds the claimed `{ feature, measures, notes?, actor? }` to the live `StructuralDelta`, and appends to `.scada/journal.jsonl`.
+
+---
+
+## HTTP & WebSocket API
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/state` | Live `Snapshot`, `LayerProjection`, `Alert[]`, baseline `StructuralDelta`, `localRoot`, `editorScheme` |
+| `GET` | `/api/git/refs` | Branches, tags, latest 30 commits, and parsed GitHub HTTPS URL (`null` if non-GitHub) |
+| `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | In-memory structural diff; `includeGraph=1` attaches head-side `snapshot` / `projection` / `alerts` |
+| `GET` | `/api/journal` | List recorded intent + structural delta entries from `.scada/journal.jsonl` |
+| `POST` | `/api/journal` | Report `{ feature, measures, notes?, actor? }`; server binds current `StructuralDelta` (`201`) |
+| `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | Download Markdown or JSON report (`content-disposition: attachment`) |
+| `POST` | `/api/baseline/reset` | Reset the live workspace baseline to the current snapshot |
+| `GET` | `/api/health` | Health probe (`{ "ok": true }`) |
+| `WS` | `/ws` | Sends full initial state on connect, then pushes live state updates on file changes |
+
+---
+
+## Monorepo Structure & Dogfooding
+
+Code SCADA enforces a strict **4-layer unidirectional architecture** inside each package, verified by its own root [scada.yaml](./scada.yaml):
+
+```text
+packages/
+├── core/   # Pure DSP kernel (zero persistent I/O, zero LLM, zero exit codes)
+│   └── src/ { index.ts, model/, extract/, analyze/, delta/ }
+├── cli/    # Local runtime host (Watcher, HTTP/WS, in-memory GitReader, Store, MCP)
+│   └── src/ { bin.ts, index.ts, entry/, session/, drivers/, shared/ }
+└── web/    # ISA-101 React + Cytoscape + ELK Worker UI (decoupled via HostBridge)
+    └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
+```
+
+Local runtime state lives in `.scada/` (gitignored by default):
+- `.scada/cache/<sha>.json` — Historical commit snapshot cache (validated by `schemaVersion` + sampling fingerprint).
+- `.scada/journal.jsonl` — Append-only intent + bound delta log.
+- Live workspace snapshots are **always recomputed from disk**, never served stale from cache.
+
+---
+
+## Roadmap & Non-Goals
+
+### Status & Roadmap
+- **M1 (Current)**: TypeScript AST (`imports` + `export ... from` re-exports + top-level declarations), ISA-101 L1/L2/L3/Panorama UI, ELK `round-segments` routing, `fs.watch` + WebSocket live telemetry, pure in-memory Git commit diffing + canvas preview, HTTP/CLI/MCP telemetry, and MD/JSON export.
+- **M2 (Planned)**: Opt-in `TypeChecker` pass for function/class-level `calls`, `inherits`, and `implements`; `git cat-file --batch` for 10k+ file repositories; Python `LanguageAdapter`; and a thin `<150`-line Electron desktop wrapper reusing the same `HostBridge` and local server.
+
+### Explicit Non-Goals
+- CI blocking gates or non-zero exit codes on architecture alerts
+- Approval signing / exception baseline workflows
+- LLM-inferred call edges or generated summaries
+
+---
+
+## Development
+
+```bash
+pnpm install
+pnpm build       # Builds core, web (Vite + clean check), cli, and copies web dist into cli/dist/web
+pnpm typecheck   # Type-checks all 3 packages including *.test.ts / *.test.tsx
+pnpm test        # Runs Vitest suite (26 files / 269 tests passing)
+```
+
+---
+
+## License
+
+[MIT](./LICENSE) © 2026 chinee0

@@ -1,0 +1,127 @@
+/**
+ * `diff <base> [head]`：两个版本之间的结构异变。
+ *
+ * 输出走 `stdout`（这是"命令结果"）；诊断走 `stderr`。
+ * 退出码：0 = 算完了（**无论有多少红灯**）。零门禁意味着这里永远不会因为架构问题返回非零。
+ */
+
+import type { RefDiff } from '../../session/snapshot-loader.js';
+import type { Logger } from '../../shared/log.js';
+import { WorkspaceRuntime } from '../../session/workspace-session.js';
+
+export interface DiffOptions {
+  readonly root: string;
+  readonly base: string;
+  readonly head: string;
+  readonly includeTests: boolean | null;
+  readonly configPath: string | null;
+  readonly json: boolean;
+  readonly logger: Logger;
+}
+
+function shortSha(sha: string | null): string {
+  return sha === null ? '—' : sha.slice(0, 7);
+}
+
+/** 人读版本。刻意按"变了什么"分组，而不是按数据结构罗列。 */
+export function renderDiffText(result: RefDiff): string {
+  const { delta } = result;
+  const lines: string[] = [];
+  lines.push('Code SCADA · 结构异变');
+  lines.push(`  base  ${result.base.ref} (${shortSha(result.base.sha)})`);
+  lines.push(`  head  ${result.head.ref} (${shortSha(result.head.sha)})`);
+  lines.push('');
+  lines.push(delta.summary);
+  lines.push('');
+
+  const pushList = (title: string, items: readonly string[]): void => {
+    if (items.length === 0) return;
+    lines.push(`${title}（${items.length}）`);
+    for (const item of items) lines.push(`  ${item}`);
+    lines.push('');
+  };
+
+  pushList(
+    '新增文件',
+    delta.files.added.map((path) => `+ ${path}`),
+  );
+  pushList(
+    '删除文件',
+    delta.files.removed.map((path) => `- ${path}`),
+  );
+  pushList(
+    '修改文件',
+    delta.files.changed.map((path) => `~ ${path}`),
+  );
+  pushList(
+    '新增顶层声明',
+    delta.declsAdded.map(
+      (decl) => `+ ${decl.path}:${decl.line ?? '?'}  ${decl.kind} ${decl.name}`,
+    ),
+  );
+  pushList(
+    '删除顶层声明',
+    delta.declsRemoved.map((decl) => `- ${decl.path}  ${decl.kind} ${decl.name}`),
+  );
+  pushList(
+    '新增依赖',
+    delta.edgesAdded.map((edge) => {
+      const tags: string[] = [];
+      if (edge.typeOnly) tags.push('type-only');
+      if (edge.fromLayer !== null && edge.toLayer !== null && edge.fromLayer !== edge.toLayer) {
+        tags.push(`跨层 ${edge.fromLayer} → ${edge.toLayer}`);
+      }
+      return `+ ${edge.from} → ${edge.to}${tags.length === 0 ? '' : `  [${tags.join(' / ')}]`}`;
+    }),
+  );
+  pushList(
+    '移除依赖',
+    delta.edgesRemoved.map((edge) => `- ${edge.from} → ${edge.to}`),
+  );
+  pushList(
+    '新增告警（只亮灯，不阻断）',
+    delta.alertsRaised.map((alert) => {
+      const where = alert.line === null ? alert.from : `${alert.from}:${alert.line}`;
+      return `${alert.severity === 'red' ? '✖' : '!'} [${alert.severity}] ${alert.rule} ${where} — ${alert.message}`;
+    }),
+  );
+  pushList(
+    '消除告警',
+    delta.alertsCleared.map((alert) => `✓ ${alert.rule} ${alert.from}`),
+  );
+  pushList(
+    '新增运行时环',
+    delta.cyclesAdded.map((cycle) => `⟳ ${cycle.scope}: ${cycle.members.join(' → ')}`),
+  );
+  pushList(
+    '行数暴涨',
+    delta.files.locSurges.map(
+      (surge) => `! ${surge.path}  ${surge.from} → ${surge.to} (+${surge.delta})`,
+    ),
+  );
+
+  return lines.join('\n').trimEnd();
+}
+
+export async function runDiff(options: DiffOptions): Promise<number> {
+  const runtime = WorkspaceRuntime.create({
+    root: options.root,
+    includeTests: options.includeTests,
+    configPath: options.configPath,
+    logger: options.logger,
+  });
+
+  const result = runtime.computeDiff({
+    baseRef: options.base,
+    headRef: options.head,
+  });
+
+  if (options.json) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    process.stdout.write(`${renderDiffText(result)}\n`);
+  }
+
+  // 零门禁：这里永远返回 0。红灯不是错误，是信息。
+  return 0;
+}

@@ -1,0 +1,253 @@
+/**
+ * 快照加载与版本对比。
+ *
+ * 两件事放在一起是因为它们共享同一个"以 ref 为中心"的语义：
+ * - `loadSnapshotForRef`：把某个 Git ref 变成快照（带 `.scada/cache/` 缓存）；
+ * - `computeRefDiff`：把两个 ref（或 ref 与工作区）变成一份结构异变。
+ *
+ * 刻意**不** import `workspace-session`：只声明一个结构化的 `DiffRuntime` 端口，
+ * 会话对象天然满足它。这样"会话 → 快照加载"永远是单向的，不会绕回去。
+ */
+
+import {
+  SnapshotBuilder,
+  buildSnapshot,
+  diffSnapshots,
+  evaluateAlerts,
+  projectLayers,
+} from '@code-scada/core';
+import type {
+  Alert,
+  LayerProjection,
+  PathMapping,
+  RefLabel,
+  ResolvedConfig,
+  Snapshot,
+  StructuralDelta,
+} from '@code-scada/core';
+
+import { readCachedSnapshot, writeCachedSnapshot } from '../drivers/store/snapshot-cache.js';
+import { GitAccessError, resolveRef } from '../drivers/git/repo.js';
+import { parseTsconfigText } from '../shared/config-load.js';
+import type { Logger } from '../shared/log.js';
+import { collectWorkspaceFiles, samplingFingerprint } from '../shared/sampling.js';
+import type { SamplingOptions } from '../shared/sampling.js';
+import { readCommitContent } from '../drivers/git/reader.js';
+import type { SessionState } from './session-contracts.js';
+
+/* ------------------------------------------------------------------ */
+/* 单 ref 快照                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * "这个 ref 读不出来"的会话层错误。
+ *
+ * 存在的理由：HTTP 层需要把"ref 不存在"映射成 400 而不是 500，但它**不该 import
+ * `drivers/git`** 去 catch `GitAccessError`。会话层把驱动错误翻译成自己的错误类型，
+ * entry 只认这个。
+ */
+export class UnknownRefError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnknownRefError';
+  }
+}
+
+export interface RefSnapshot {
+  readonly sha: string;
+  readonly snapshot: Snapshot;
+  readonly fromCache: boolean;
+  readonly skipped: number;
+}
+
+export function loadSnapshotForRef(
+  root: string,
+  ref: string,
+  sampling: SamplingOptions,
+  logger: Logger,
+): RefSnapshot {
+  const sha = resolveRef(root, ref);
+  if (sha === null) {
+    throw new GitAccessError(`无法解析 Git 版本: ${ref}`);
+  }
+
+  const fingerprint = samplingFingerprint(sampling);
+  const cached = readCachedSnapshot(root, sha, fingerprint);
+  if (cached !== null) {
+    return { sha, snapshot: cached, fromCache: true, skipped: 0 };
+  }
+
+  const content = readCommitContent(root, ref, sampling);
+  // 用**该版本**的 tsconfig，而不是当前工作区的（用户 Step 2 契约 #3）。
+  const mapping = content.tsconfigText === null ? null : parseTsconfigText(content.tsconfigText);
+  const snapshot = buildSnapshot(content.files, { mapping });
+  writeCachedSnapshot(root, sha, snapshot, fingerprint);
+
+  if (content.skipped > 0) {
+    logger.warn(`读取 ${ref} 时有 ${content.skipped} 个文件失败并被跳过`);
+  }
+  return { sha, snapshot, fromCache: false, skipped: content.skipped };
+}
+
+/* ------------------------------------------------------------------ */
+/* 版本对比                                                            */
+/* ------------------------------------------------------------------ */
+
+/** `computeRefDiff` 需要的最小会话能力（结构化端口，避免反向依赖）。 */
+export interface DiffRuntime {
+  readonly root: string;
+  readonly samplingOptions: SamplingOptions;
+  readonly state: SessionState;
+  deriveFor(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] };
+}
+
+export interface RefSide {
+  readonly ref: string;
+  /** 解析后的 commit sha；`workspace` 侧为当前 HEAD（可能为 null）。 */
+  readonly sha: string | null;
+  readonly label: RefLabel;
+  /** `includeGraph` 时附带，供前端在画布上直接渲染该版本拓扑。 */
+  readonly snapshot?: Snapshot;
+  readonly projection?: LayerProjection;
+  readonly alerts?: readonly Alert[];
+}
+
+export interface RefDiff {
+  readonly base: RefSide;
+  readonly head: RefSide;
+  readonly delta: StructuralDelta;
+}
+
+export interface RefDiffOptions {
+  readonly runtime: DiffRuntime;
+  readonly baseRef: string;
+  readonly headRef: string;
+  readonly logger: Logger;
+  /**
+   * 是否在 `head` 侧附带快照 / 投影 / 告警。
+   *
+   * 默认关：整张快照可能几百 KB，只有版本轴需要"真的把那个版本画出来"时才传。
+   */
+  readonly includeGraph?: boolean;
+}
+
+export function computeRefDiff(options: RefDiffOptions): RefDiff {  const { runtime, baseRef, headRef, logger } = options;
+  const sampling = runtime.samplingOptions;
+
+  const base = loadSnapshotForRef(runtime.root, baseRef, sampling, logger);
+  const baseDerived = runtime.deriveFor(base.snapshot);
+  const baseSide: RefSide = {
+    ref: baseRef,
+    sha: base.sha,
+    label: { kind: 'git', ref: baseRef },
+  };
+
+  if (headRef === 'workspace') {
+    const state = runtime.state;
+    const headSide: RefSide = {
+      ref: 'workspace',
+      sha: state.git.head,
+      label: { kind: 'workspace' },
+      ...(options.includeGraph === true
+        ? { snapshot: state.snapshot, projection: state.projection, alerts: state.alerts }
+        : {}),
+    };
+    return {
+      base: baseSide,
+      head: headSide,
+      delta: diffSnapshots(base.snapshot, state.snapshot, {
+        base: baseSide.label,
+        head: { kind: 'workspace' },
+        baseAlerts: baseDerived.alerts,
+        headAlerts: state.alerts,
+        baseProjection: baseDerived.projection,
+        headProjection: state.projection,
+      }),
+    };
+  }
+
+  const head = loadSnapshotForRef(runtime.root, headRef, sampling, logger);
+  const headDerived = runtime.deriveFor(head.snapshot);
+  const headSide: RefSide = {
+    ref: headRef,
+    sha: head.sha,
+    label: { kind: 'git', ref: headRef },
+    ...(options.includeGraph === true
+      ? { snapshot: head.snapshot, projection: headDerived.projection, alerts: headDerived.alerts }
+      : {}),
+  };
+
+  return {
+    base: baseSide,
+    head: headSide,
+    delta: diffSnapshots(base.snapshot, head.snapshot, {
+      base: baseSide.label,
+      head: headSide.label,
+      baseAlerts: baseDerived.alerts,
+      headAlerts: headDerived.alerts,
+      baseProjection: baseDerived.projection,
+      headProjection: headDerived.projection,
+    }),
+  };
+}
+
+/**
+ * entry 层要的对比端口。
+ *
+ * "驱动错误 → 会话错误"的翻译收在这里：entry 不必 import `drivers/git` 去 catch
+ * `GitAccessError`，编排器也不必再写一层 try/catch。
+ */
+export function computeDiffFor(
+  runtime: DiffRuntime,
+  options: {
+    readonly baseRef: string;
+    readonly headRef: string;
+    readonly includeGraph?: boolean;
+    readonly logger: Logger;
+  },
+): RefDiff {
+  try {
+    return computeRefDiff({
+      runtime,
+      baseRef: options.baseRef,
+      headRef: options.headRef,
+      logger: options.logger,
+      ...(options.includeGraph === true ? { includeGraph: true } : {}),
+    });
+  } catch (error) {
+    if (error instanceof GitAccessError) throw new UnknownRefError(error.message);
+    throw error;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 工作区快照（与 ref 快照对称的另一半）                                */
+/* ------------------------------------------------------------------ */
+
+export interface WorkspaceScanInput {
+  readonly root: string;
+  readonly sampling: SamplingOptions;
+  readonly mapping: PathMapping | null;
+}
+
+export interface WorkspaceScan {
+  /** **必须**把 builder 交回去：增量更新依赖它已经装了全量文件（否则首次 update 只剩被改的那个）。 */
+  readonly builder: SnapshotBuilder;
+  readonly snapshot: Snapshot;
+}
+
+/** 全量扫描工作区，产出快照与可继续做增量的 builder。 */
+export function scanWorkspace(input: WorkspaceScanInput): WorkspaceScan {
+  const builder = new SnapshotBuilder({ mapping: input.mapping });
+  builder.update(collectWorkspaceFiles(input.root, input.sampling));
+  return { builder, snapshot: builder.snapshot() };
+}
+
+/** 投影 + 告警：所有"拿到新快照之后"的重算都走这里。 */
+export function analyzeSnapshot(
+  snapshot: Snapshot,
+  config: ResolvedConfig,
+): { projection: LayerProjection; alerts: readonly Alert[] } {
+  const projection = projectLayers(snapshot, config);
+  return { projection, alerts: evaluateAlerts({ snapshot, projection, config }) };
+}

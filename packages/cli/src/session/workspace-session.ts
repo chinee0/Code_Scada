@@ -1,0 +1,391 @@
+/**
+ * 运行时编排器：内存态 + 增量更新 + 监听协调。
+ *
+ * 它只做三件事：
+ * 1. 持有当前/基线快照与它们的投影、告警、异变（唯一的一份真相）；
+ * 2. 把"文件变了 / 配置变了 / HEAD 变了"翻译成重算；
+ * 3. 向 entry 层暴露**窄端口**（状态、版本轴、对比、导出、监听启停），
+ *    让 entry 不必知道 `drivers/` 里有什么。
+ *
+ * 具体实现分布：
+ * - 基线策略 → `baseline-sync.ts`
+ * - 快照扫描 / 投影告警 / 版本对比 → `snapshot-loader.ts`
+ * - 变更流水线 → `change-pipeline.ts`
+ * - 监听接线 → `watch-coordinator.ts`
+ * - 上报与导出 → `report-client.ts`
+ *
+ * 于是本文件只保留"状态怎么存、什么时候调哪一段"。
+ */
+
+import { SnapshotBuilder, diffSnapshots } from '@code-scada/core';
+import type {
+  Alert,
+  LayerProjection,
+  PathMapping,
+  RefLabel,
+  Snapshot,
+  StructuralDelta,
+} from '@code-scada/core';
+
+import { detectGit } from '../drivers/git/repo.js';
+import type { GitStatus } from '../drivers/git/repo.js';
+import { readRefsInfo } from '../drivers/git/refs-info.js';
+import type { RefsInfo } from '../drivers/git/refs-info.js';
+import { readJournalEntries } from '../drivers/store/journal.js';
+import type { JournalEntry } from '../drivers/store/journal.js';
+import { warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
+import { loadConfig, loadPathMapping } from '../shared/config-load.js';
+import type { LoadedConfig } from '../shared/config-load.js';
+import type { Logger } from '../shared/log.js';
+import { samplingFingerprint } from '../shared/sampling.js';
+import type { SamplingOptions } from '../shared/sampling.js';
+import { initialBaseline, readGitToken, syncGitBaseline } from './baseline-sync.js';
+import type { GitBaseline } from './baseline-sync.js';
+import { applyChangesTo, refreshTarget, resetBaselineTarget } from './change-pipeline.js';
+import type { ChangeTarget } from './change-pipeline.js';
+import { appendIntent, exportReportFor } from './report-client.js';
+import type { ExportedReport } from './report-client.js';
+import { analyzeSnapshot, computeDiffFor, scanWorkspace } from './snapshot-loader.js';
+import type { RefDiff } from './snapshot-loader.js';
+import type { BaselineInfo, SessionOptions, SessionState, StateListener } from './session-contracts.js';
+import { createWatchCoordinator } from './watch-coordinator.js';
+import type { WatchCoordinator } from './watch-coordinator.js';
+
+/** 兼容旧名字：v0.2 的调用方与测试都按 `RuntimeOptions` 传参。 */
+export type RuntimeOptions = SessionOptions;
+export type RuntimeState = SessionState;
+export type { BaselineInfo };
+export type GitRefsInfo = RefsInfo;
+export type { ExportedReport };
+
+export class WorkspaceRuntime {
+  readonly root: string;
+
+  private readonly logger: Logger;
+  private readonly editorScheme: string;
+  private readonly includeTestsOverride: boolean | null;
+  private readonly configPath: string | null;
+
+  private config!: LoadedConfig;
+  private mapping: PathMapping | null = null;
+  private sampling!: SamplingOptions;
+  private fingerprint = '';
+  private gitStatus!: GitStatus;
+  private builder: SnapshotBuilder;
+
+  private current!: Snapshot;
+  private projection!: LayerProjection;
+  private alerts: readonly Alert[] = [];
+
+  private baselineSnapshot!: Snapshot;
+  private baselineProjection!: LayerProjection;
+  private baselineAlerts: readonly Alert[] = [];
+  private baselineLabel!: RefLabel;
+  private baselineSha: string | null = null;
+  private baselineFingerprint = '';
+
+  private delta!: StructuralDelta;
+  /** `.git/HEAD` + 目标 ref 的内容指纹。用它零成本判断"要不要真去问 git"。 */
+  private lastGitToken: string | null = null;
+  private watcher: WatchCoordinator | null = null;
+  private readonly listeners = new Set<StateListener>();
+
+  private constructor(options: SessionOptions) {
+    this.root = options.root;
+    this.logger = options.logger;
+    this.editorScheme = options.editorScheme ?? 'vscode';
+    this.includeTestsOverride = options.includeTests ?? null;
+    this.configPath = options.configPath ?? null;
+    this.builder = new SnapshotBuilder();
+  }
+
+  static create(options: SessionOptions): WorkspaceRuntime {
+    const runtime = new WorkspaceRuntime(options);
+    runtime.bootstrap();
+    return runtime;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* 初始化                                                            */
+  /* ---------------------------------------------------------------- */
+
+  private bootstrap(): void {
+    this.gitStatus = detectGit(this.root);
+    this.lastGitToken = readGitToken(this.root);
+    this.loadConfiguration();
+
+    this.rescanWorkspace();
+    this.initBaseline();
+    this.computeDelta();
+    warnIfScadaNotIgnored(this.root, this.logger);
+  }
+
+  private loadConfiguration(): void {
+    this.config = loadConfig(this.root, this.configPath);
+    this.mapping = loadPathMapping(this.root);
+    this.sampling = {
+      includeTests: this.includeTestsOverride ?? this.config.sampling.includeTests,
+      exclude: this.config.sampling.exclude,
+    };
+    this.fingerprint = samplingFingerprint(this.sampling);
+  }
+
+  private applyBaseline(baseline: GitBaseline): void {
+    this.baselineSnapshot = baseline.snapshot;
+    this.baselineLabel = baseline.label;
+    this.baselineSha = baseline.sha;
+    this.baselineFingerprint = this.fingerprint;
+    this.baselineProjection = baseline.projection;
+    this.baselineAlerts = baseline.alerts;
+  }
+
+  private initBaseline(): void {
+    const baseline = initialBaseline({
+      root: this.root,
+      git: this.gitStatus,
+      sampling: this.sampling,
+      logger: this.logger,
+      derive: (snapshot) => this.derive(snapshot),
+    });
+    if (baseline !== null) {
+      this.applyBaseline(baseline);
+      return;
+    }
+
+    this.baselineSnapshot = this.current;
+    this.baselineLabel = { kind: 'workspace' };
+    this.baselineSha = null;
+    this.baselineFingerprint = this.fingerprint;
+    this.baselineProjection = this.projection;
+    this.baselineAlerts = this.alerts;
+    if (!this.gitStatus.isRepository) {
+      this.logger.info('未检测到 Git 仓库：基线取启动时刻的快照（版本轴不可用，实时监听不受影响）');
+    }
+  }
+
+  /** @returns 基线是否因 HEAD 变化而被切换。 */
+  private syncGitHead(): boolean {
+    const result = syncGitBaseline({
+      root: this.root,
+      previousToken: this.lastGitToken,
+      previousGit: this.gitStatus,
+      baselineKind: this.baselineLabel.kind,
+      sampling: this.sampling,
+      logger: this.logger,
+      derive: (snapshot) => this.derive(snapshot),
+    });
+    this.lastGitToken = result.token;
+    this.gitStatus = result.git;
+    if (result.baseline === null) return false;
+    this.applyBaseline(result.baseline);
+    return true;
+  }
+
+  /** 外部（Watcher 的 `.git` 事件）可以主动叫一次。 */
+  checkGitHead(): RuntimeState {
+    if (this.syncGitHead()) {
+      // 基线换了，当前快照也必须重新对齐磁盘：否则会算成"相对新基线，旧文件全被删了"。
+      this.rebuildFromDisk();
+      this.computeDelta();
+      this.emit();
+    }
+    return this.state;
+  }
+
+  /** 全量重扫磁盘（配置/别名可能变，所以连同配置一起重载）。 */
+  private rebuildFromDisk(): void {
+    this.loadConfiguration();
+    this.rescanWorkspace();
+  }
+
+  /** 全量重扫并接管 builder（增量更新要基于它）。 */
+  private rescanWorkspace(): void {
+    const scan = scanWorkspace({ root: this.root, sampling: this.sampling, mapping: this.mapping });
+    this.builder = scan.builder;
+    this.applySnapshot(scan.snapshot);
+  }
+
+  /** 用新快照替换当前态，并重算投影/告警。 */
+  private applySnapshot(snapshot: Snapshot): void {
+    this.current = snapshot;
+    const derived = analyzeSnapshot(snapshot, this.config.resolved);
+    this.projection = derived.projection;
+    this.alerts = derived.alerts;
+  }
+
+  private derive(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
+    return analyzeSnapshot(snapshot, this.config.resolved);
+  }
+
+  private computeDelta(): void {
+    this.delta = diffSnapshots(this.baselineSnapshot, this.current, {
+      base: this.baselineLabel,
+      head: { kind: 'workspace' },
+      baseAlerts: this.baselineAlerts,
+      headAlerts: this.alerts,
+      baseProjection: this.baselineProjection,
+      headProjection: this.projection,
+    });
+  }
+
+  private changeTarget(): ChangeTarget {
+    return {
+      root: this.root,
+      sampling: this.sampling,
+      logger: this.logger,
+      builder: this.builder,
+      state: () => this.state,
+      syncGitHead: () => this.syncGitHead(),
+      rebuildFromDisk: () => this.rebuildFromDisk(),
+      applySnapshot: (snapshot) => this.applySnapshot(snapshot),
+      computeDelta: () => this.computeDelta(),
+      emit: () => this.emit(),
+      resetBaseline: () => {
+        this.baselineSnapshot = this.current;
+        this.baselineProjection = this.projection;
+        this.baselineAlerts = this.alerts;
+        this.baselineLabel = { kind: 'workspace' };
+        this.baselineSha = null;
+        this.baselineFingerprint = this.fingerprint;
+      },
+      reloadConfig: () => this.loadConfiguration(),
+      fingerprint: () => this.fingerprint,
+      baselineFingerprint: () => this.baselineFingerprint,
+      initBaseline: () => this.initBaseline(),
+    };
+  }
+
+  applyChanges(changes: ReadonlyMap<string, string | null>): RuntimeState {
+    return applyChangesTo(this.changeTarget(), changes);
+  }
+
+  refresh(): RuntimeState {
+    return refreshTarget(this.changeTarget());
+  }
+
+  resetBaseline(): RuntimeState {
+    return resetBaselineTarget(this.changeTarget());
+  }
+
+  startWatching(): void {
+    if (this.watcher !== null) return;
+    this.watcher = createWatchCoordinator({
+      root: this.root,
+      sampling: this.sampling,
+      logger: this.logger,
+      onChanges: (changes) => {
+        const state = this.applyChanges(changes);
+        this.logger.info(`[watch] ${state.delta.summary}`);
+      },
+      onGitChange: () => {
+        const state = this.checkGitHead();
+        const baseline =
+          state.baseline.label.kind === 'git' ? state.baseline.label.ref.slice(0, 7) : 'workspace';
+        this.logger.info(`[git] 基线 ${baseline}，异变：${state.delta.summary}`);
+      },
+    });
+    this.watcher.start();
+  }
+
+  stopWatching(): void {
+    this.watcher?.stop();
+    this.watcher = null;
+  }
+
+  /** 收一条主观意图，把**当刻**的客观异变绑在一起落盘。 */
+  reportIntent(input: unknown): JournalEntry {
+    // 先对齐 HEAD：上报的 base 必须是"现在"的基线，不是启动时的。
+    if (this.syncGitHead()) {
+      this.rebuildFromDisk();
+      this.computeDelta();
+    }
+    return appendIntent({ root: this.root, raw: input, base: this.baselineLabel, delta: this.delta });
+  }
+
+  readJournal(): JournalEntry[] {
+    return readJournalEntries(this.root);
+  }
+
+  gitRefs(): GitRefsInfo {
+    return readRefsInfo(this.root);
+  }
+
+  computeDiff(options: {
+    readonly baseRef: string;
+    readonly headRef: string;
+    readonly includeGraph?: boolean;
+  }): RefDiff {
+    return computeDiffFor(this, { ...options, logger: this.logger });
+  }
+
+  exportReport(options: {
+    readonly format: 'md' | 'json';
+    readonly scope: 'journal' | 'current';
+    readonly baseRef?: string | null;
+  }): ExportedReport {
+    return exportReportFor(
+      {
+        delta: this.delta,
+        baselineLabel: this.baselineLabel,
+        readJournal: () => this.readJournal(),
+        computeDiff: (input) => this.computeDiff(input),
+      },
+      options,
+    );
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* 读状态                                                            */
+  /* ---------------------------------------------------------------- */
+
+  get state(): RuntimeState {
+    return {
+      localRoot: this.root,
+      editorScheme: this.editorScheme,
+      observedAtMs: Date.now(),
+      git: this.gitStatus,
+      configSource: this.config.source,
+      sampling: this.sampling,
+      snapshot: this.current,
+      projection: this.projection,
+      alerts: this.alerts,
+      delta: this.delta,
+      baseline: { label: this.baselineLabel, sha: this.baselineSha },
+    };
+  }
+
+  get git(): GitStatus {
+    return this.gitStatus;
+  }
+
+  get samplingOptions(): SamplingOptions {
+    return this.sampling;
+  }
+
+  get resolvedConfig() {
+    return this.config.resolved;
+  }
+
+  /** 给任意快照算投影与告警（`diff` 命令与 `/api/diff` 都要用）。 */
+  deriveFor(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
+    return this.derive(snapshot);
+  }
+
+  onChange(listener: StateListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(): void {
+    const state = this.state;
+    for (const listener of this.listeners) {
+      try {
+        listener(state);
+      } catch (error) {
+        this.logger.warn(`状态订阅者抛错（已忽略）: ${String(error)}`);
+      }
+    }
+  }
+}

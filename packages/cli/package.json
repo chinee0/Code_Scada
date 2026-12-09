@@ -1,0 +1,34 @@
+{
+  "name": "@code-scada/cli",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "本地 Runtime：Watcher / HTTP / WS / GitReader / MCP（唯一允许持有 I/O 的包）",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "code-scada": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "copy:web": "node ./scripts/copy-web.mjs",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
+  },
+  "dependencies": {
+    "@code-scada/core": "workspace:*",
+    "ws": "^8.23.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
+  }
+}

@@ -1,0 +1,109 @@
+# Code SCADA · 本仓库自己的看板配置（v0.3）
+#
+# 这份文件是"用 Code SCADA 看守 Code SCADA"的唯一真相：
+# 三个包各自是单向四层，这里把方向钉死；任何反向 import 都会亮红灯。
+#
+# 语义提醒（别按 v0.1 的印象用）：
+# 1. 规则**只亮灯**，不产生退出码、不阻断开发。
+# 2. 只判 `confidence: certain` 的边；解析不到的依赖画虚线，不判红。
+# 3. `import type` 默认不算跨层红灯（typeOnlyCrossLayer: false）。
+
+layers:
+  # ---- packages/core：端口 → 抽取 / 分析 / 异变 → 契约 ----
+  core-port: ['packages/core/src/index.ts']
+  core-extract: ['packages/core/src/extract/']
+  core-analyze: ['packages/core/src/analyze/']
+  core-delta: ['packages/core/src/delta/']
+  core-model: ['packages/core/src/model/']
+
+  # ---- packages/cli：入口 → 会话 → 驱动 → 共享 ----
+  cli-entry: ['packages/cli/src/entry/', 'packages/cli/src/bin.ts', 'packages/cli/src/index.ts']
+  cli-session: ['packages/cli/src/session/']
+  cli-drivers: ['packages/cli/src/drivers/']
+  cli-shared: ['packages/cli/src/shared/']
+
+  # ---- packages/web：界面 → 会话 → 图 → 宿主协议 ----
+  web-ui: ['packages/web/src/ui/', 'packages/web/src/main.tsx', 'packages/web/src/index.ts']
+  web-session: ['packages/web/src/session/']
+  web-graph: ['packages/web/src/graph/']
+  web-drivers: ['packages/web/src/drivers/']
+
+
+rules:
+  # 白名单：只有列出的方向放行；没列出的一律红灯。同层依赖永远放行，不必列。
+  allowed:
+    # core：Facade 可以触达四块；四块只许依赖 model
+    - { from: core-port, to: [core-extract, core-analyze, core-delta, core-model] }
+    - { from: core-extract, to: [core-model] }
+    - { from: core-analyze, to: [core-model] }
+    - { from: core-delta, to: [core-model] }
+    # cli：严格一格一格往下
+    - { from: cli-entry, to: [cli-session, cli-shared, core-port] }
+    - { from: cli-session, to: [cli-drivers, cli-shared, core-port] }
+    - { from: cli-drivers, to: [cli-shared, core-port] }
+    - { from: cli-shared, to: [core-port] }
+    # web：四层单向
+    - { from: web-ui, to: [web-session, web-graph, web-drivers] }
+    - { from: web-session, to: [web-graph, web-drivers] }
+    - { from: web-graph, to: [web-drivers] }
+
+  # 显式禁区：把"为什么不行"写在配置里，而不是留在 wiki。
+  forbidden:
+    # core 是零依赖内核，不许反向依赖任何宿主
+    - {
+        from: core-port,
+        to: [cli-entry, cli-session, cli-drivers, cli-shared],
+        reason: 'core 不得依赖 cli（零依赖内核）',
+      }
+    - {
+        from: core-port,
+        to: [web-ui, web-session, web-graph, web-drivers],
+        reason: 'core 不得依赖 web',
+      }
+    - { from: core-model, to: [cli-entry, web-ui], reason: 'model 是最底层契约，不得依赖宿主' }
+    # web 只认浏览器与自己的图，不许回头依赖 CLI
+    - {
+        from: web-ui,
+        to: [cli-entry, cli-session, cli-drivers, cli-shared],
+        reason: 'web 不得依赖 cli：前端只通过 HTTP/WS 与宿主通信',
+      }
+    - {
+        from: web-session,
+        to: [cli-entry, cli-session, cli-drivers, cli-shared],
+        reason: 'web 不得依赖 cli',
+      }
+    - {
+        from: web-graph,
+        to: [cli-entry, cli-session, cli-drivers, cli-shared],
+        reason: 'web 不得依赖 cli',
+      }
+    # 包内反向依赖：入口层之外不许回头指
+    - { from: cli-shared, to: [cli-session, cli-entry], reason: 'shared 是被依赖方，不得反向依赖' }
+    - { from: cli-drivers, to: [cli-session, cli-entry], reason: 'drivers 不得反向依赖 session/entry' }
+    - { from: cli-session, to: [cli-entry], reason: 'session 不得依赖 entry' }
+    - { from: web-drivers, to: [web-graph, web-session, web-ui], reason: 'drivers 零上游' }
+    - { from: web-graph, to: [web-session, web-ui], reason: 'graph 不得依赖 session/ui' }
+    - { from: web-session, to: [web-ui], reason: 'session 不得依赖 ui' }
+
+  noCycles: true
+
+  # 依赖进出"未归层文件"时的处置。notice 会让任何漏网文件亮琥珀，
+  # 我们要求 0 琥珀，所以这份配置必须把全部采样文件都归层。
+  unlayered: notice
+
+  typeOnlyCrossLayer: false
+
+steadyState:
+  enabled: true
+  largeFileLoc: 400
+
+sampling:
+  exclude:
+    # 构建/工具脚本：不属于架构，画进来只会是孤立碎片
+    - scripts
+    # 工具链配置
+    - packages/web/vite.config.ts
+    # 根下的 vitest 配置：裸名会同时匹配同名的目录与根文件
+    - vitest.config.ts
+    # 类型声明（手写 shim，没有运行时依赖）
+    - packages/web/src/types

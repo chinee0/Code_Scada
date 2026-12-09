@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+
+# esbuild（vitest → vite 的传递依赖）需要 postinstall 落平台二进制。
+# pnpm 10+ 默认拦截构建脚本；这里只放行这一个，其余继续拦截。
+onlyBuiltDependencies:
+  - esbuild

@@ -1,0 +1,100 @@
+%% Code SCADA · v0.2 模块数据流图（权威结构图）
+%% 节点 ID 稳定（C*=输入源 / K*=core / R*=cli runtime / W*=web），跨版本可直接对比差异。
+%% 读法：实线 = 数据流；虚线 = 配置注入或触发；红底 = 会亮红灯的判定环节（只告警，永不阻断）。
+%% 与 v0.1 的差别：删掉 check/门禁/审批环节，补上双通道绑定点与 HostBridge 解耦边界。
+
+flowchart TB
+
+  %% ---------------- 输入源（全部只读） ----------------
+  subgraph SRC["客观信号源 + 主观意图（只读）"]
+    direction LR
+    C1["C1 · 工作区源码<br/>用户仓库 working tree"]:::input
+    C2["C2 · Git 历史<br/>git ls-tree + git show"]:::input
+    C3["C3 · 外部意图<br/>Agent / 脚本 / 人"]:::input
+    C4["C4 · scada.yaml<br/>可选；缺失则零配置推导"]:::config
+  end
+
+  %% ---------------- core：纯函数，零常驻 I/O ----------------
+  subgraph CORE["packages/core · 纯函数 · 零常驻 I/O · 零 LLM"]
+    direction TB
+    K1["K1 · TsAdapter<br/>ts.createSourceFile 单文件解析"]:::core
+    K2["K2 · Canonicalizer<br/>POSIX 路径 + 数组升序"]:::core
+    K3["K3 · Snapshot<br/>files[] / edges[]<br/>无 generatedAt、无 layer"]:::artifact
+    K4["K4 · LayerProjector<br/>path→layer 投影（零配置可推导）"]:::core
+    K5["K5 · DiffEngine<br/>两快照 → StructuralDelta + events"]:::core
+    K6["K6 · AlertEngine<br/>allowed / forbidden / noCycles / fileKinds"]:::judge
+  end
+
+  %% ---------------- cli：唯一 I/O 宿主 ----------------
+  subgraph RUNTIME["packages/cli · 唯一持有常驻 I/O"]
+    direction TB
+    R1["R1 · Watcher<br/>fs.watch + 去抖队列"]:::cli
+    R2["R2 · GitReader<br/>纯内存，禁 checkout/stash/worktree"]:::cli
+    R2C[(".scada/cache/{sha}.json<br/>缓存规范化后的 Snapshot")]:::store
+    R3["R3 · HTTP / WS Server<br/>/api/state · /api/diff · /api/journal<br/>/api/git/refs · /api/baseline/reset · /ws<br/>静态托管 dist/web（同端口）"]:::cli
+    R4["R4 · Journal<br/>意图 + 当刻 delta 绑定"]:::cli
+    R4S[(".scada/journal.jsonl<br/>不进 Git")]:::store
+    R5["R5 · MCP 薄层<br/>report_change / get_architecture_state"]:::cli
+  end
+
+  %% ---------------- web：只渲染，不判定 ----------------
+  subgraph WEB["packages/web · ISA-101 三级下钻"]
+    direction TB
+    W1["W1 · StateClient<br/>WS 增量 + HTTP 全量"]:::web
+    W2["W2 · L1 层间态势<br/>默认首屏，正常态静默"]:::web
+    W3["W3 · L2 文件异变子图<br/>受影响子图"]:::web
+    W4["W4 · L3 文件详情<br/>topLevelDecls + 依赖 + 告警"]:::web
+    W5["W5 · HostBridge<br/>vscode://file/{root}/{rel}:{line}"]:::host
+    W6["W6 · elkjs Web Worker<br/>确定性分层布局"]:::web
+  end
+
+  %% ---------------- 客观信号流 ----------------
+  C1 -->|"watch 文件保存"| R1
+  C2 -->|"按 ref 取树/blob"| R2
+  R2 -->|"写入规范化 Snapshot"| R2C
+  R1 --> K1
+  R2 -->|"历史源码文本"| K1
+  K1 -->|"声明 / import 事实"| K2
+  K2 -->|"归一化 + 排序"| K3
+  K3 -->|"实时重算，绝不读缓存冒充当前"| K4
+  K3 --> K5
+  K4 -->|"投影视图"| K5
+  K4 -->|"投影视图"| K6
+  K3 -->|"顶层声明（不重读源码）"| K6
+
+  %% ---------------- 配置注入 ----------------
+  C4 -.->|"分层 / 规则 / fileKinds"| K4
+  C4 -.->|"规则开关"| K6
+
+  %% ---------------- 主观意图流 + 唯一绑定点 ----------------
+  C3 -->|"HTTP POST /api/journal"| R3
+  C3 -.->|"CLI: report"| R4
+  C3 -.->|"MCP: report_change"| R5
+  R5 -.->|"复用同一套 core + journal"| R4
+  K5 -->|"当刻 StructuralDelta"| R4
+  R4 --> R4S
+  R4 --> R3
+
+  %% ---------------- 出站 ----------------
+  K4 -->|"层聚合态"| R3
+  K5 -->|"异变 + 摘要"| R3
+  K6 -->|"告警（只亮灯）"| R3
+  R3 -->|"HTTP /api/state 全量"| W1
+  R3 -->|"WS /ws 增量推送"| W1
+  W1 --> W2
+  W2 -->|"下钻：点层 / 红线 / 变更集"| W3
+  W3 -->|"下钻：点文件 / 边"| W4
+  W4 -->|"openInEditor(rel, line)"| W5
+  W1 -.->|"图输入"| W6
+  W3 -.->|"图输入"| W6
+
+  %% ---------------- 样式 ----------------
+  classDef input fill:#1e293b,stroke:#64748b,color:#e2e8f0
+  classDef config fill:#1e1b4b,stroke:#a78bfa,color:#ede9fe
+  classDef core fill:#0f2a3d,stroke:#38bdf8,color:#e0f2fe
+  classDef artifact fill:#1c1917,stroke:#a8a29e,color:#f5f5f4
+  classDef judge fill:#3f1d1d,stroke:#ef4444,color:#fee2e2
+  classDef cli fill:#0b2b33,stroke:#22d3ee,color:#cffafe
+  classDef web fill:#132015,stroke:#4ade80,color:#dcfce7
+  classDef host fill:#2d1b3d,stroke:#c084fc,color:#f3e8ff
+  classDef store fill:#111827,stroke:#6b7280,color:#d1d5db,stroke-dasharray:4 3

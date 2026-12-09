@@ -1,0 +1,25 @@
+{
+  "name": "@code-scada/web",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "SCADA Dashboard：ISA-101 三级下钻（L1 层间态势 / L2 文件异变子图 / L3 文件详情）",
+  "scripts": {
+    "build": "node ./scripts/clean.mjs && tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "cytoscape": "^3.35.0",
+    "elkjs": "^0.12.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/cytoscape": "^3.31.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  }
+}

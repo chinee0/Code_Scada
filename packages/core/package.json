@@ -1,0 +1,25 @@
+{
+  "name": "@code-scada/core",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "纯函数 DSP 内核：AST 抽取 / 规范化 / 归层 / 异变 / 告警（零常驻 I/O、零 LLM）",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit"
+  },
+  "dependencies": {
+    "typescript": "~5.9.3"
+  }
+}

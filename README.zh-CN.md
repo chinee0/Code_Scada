@@ -1,0 +1,339 @@
+<div align="center">
+
+# Code SCADA
+
+**面向开发态的确定性软件结构 DSP 监视台（零 LLM · 零门禁 · 实时拓扑）**
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
+[![Tests](https://img.shields.io/badge/Tests-269%20passing-22c55e)](#本地开发)
+
+[English](./README.md) · **简体中文**
+
+[快速开始](#快速开始) · [实机效果图](#实机效果图) · [CLI 命令](#cli-命令) · [`scada.yaml` 配置](#配置scadayaml可选) · [Agent 与 MCP 上报](#agent-与-mcp-上报接口) · [HTTP / WS 接口](#http--websocket-接口)
+
+<br />
+
+<img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 层间态势总览" width="100%" />
+
+<sub><em>Code SCADA 正在监视自身三包十三层的单向架构（<code>71 个文件</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
+
+</div>
+
+---
+
+## 为什么做 Code SCADA
+
+AI 辅助编程一天可以改动几十个文件。开发者很难逐行审完每一份 diff，往往在两三周后才突然发现“项目结构已经歪了”——这时拆解循环依赖与跨层直连的成本，比当初重写功能还要高。
+
+现有工具各自缺一块关键拼图：
+
+| 现有做法 | 缺什么 |
+|---|---|
+| **手画架构图** | 极易过期；节点编号一变就无法跨版本比较 |
+| **通用代码地图** | 只展示“现在长什么样”，不回答“这次改了什么”以及“是否跨层” |
+| **架构约束门禁（CI Linter）** | 只报错拦构建，没有可交互拓扑图，看不出红线连在哪 |
+| **让模型画图 / 写摘要** | 连线与结论存在幻觉且不可复现，不能作为工程证据 |
+
+Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 + 只看本次的结构异变 + 异常亮灯告警**——且永远不阻断开发。
+
+---
+
+## 三条硬红线
+
+1. **零 LLM 内核** —— 内核不调用任何大模型接口。所有依赖边与顶层声明来自原生 `typescript` Compiler API（`ts.createSourceFile`），所有人话摘要由确定性结构事件模板生成；同一份代码两次扫描**逐字节相同**（不含时间戳、快照不掺杂投影层、全 POSIX `/` 路径、固定升序）。
+2. **零门禁（只亮灯，不拦人）** —— 架构规则仅用于在屏幕上点亮红灯/琥珀提示与高亮边。架构告警**永远不会**产生非零退出码，也不会打断 `dev`、构建或 CI。
+3. **绝不触碰 Git 工作区** —— 读历史版本走严格的只读子命令白名单（`git ls-tree` + `git show`），纯内存解析并缓存到 `.scada/cache/`。严禁 `git checkout`、`git stash`、`git worktree`。
+
+---
+
+## 核心能力
+
+- **毫秒级增量 DSP 采样**：基于 `ts.createSourceFile` 单文件解析与内存缓存，支持 `tsconfig` `baseUrl`/`paths`、NodeNext `.js`→`.ts` 映射、`export ... from` 重导出、以及 `import type` / 内联 `type` 精准判定；`const Foo = () => {}` 自动归类为 `function`，防止 `fileKinds` 漏报。
+- **ISA-101 异常驱动三级下钻**：
+  - **L1 层间态势（默认首屏）**：正常层低对比度沉底，只有红灯、琥珀提示与本次异变高亮；采用 ELK `round-segments` 正交避障折线与端口错开排布。
+  - **L2 子目录包裹块子图**：点击任意层展开内部目录包裹块（Compound Nodes）与层内依赖。
+  - **L3 文件详情与代码行跳转**：点选文件高亮直接上下游邻居并淡出无关节点（保持缩放视口不跳屏），在右侧查看顶层声明与依赖，点击通过解耦的 `HostBridge` 直跳 VS Code / Cursor / IDEA 的精确 `文件:行`。
+  - **全景文件图**：一键切换 **全景**，查看 `层 > 子目录 > 文件` 双层嵌套结构及跨层连线。
+- **双通道对照台（客观结构异变 vs. 主观意图）**：外部 Agent 或脚本通过 CLI / HTTP / MCP 上报 `{ feature, measures, notes?, actor? }`，服务端在收到请求的同一时刻抓取当前客观 `StructuralDelta`，绑定存入 `.scada/journal.jsonl`。
+- **双时间尺度观测**：`fs.watch` + WebSocket 实时追踪未提交改动；同时可在**版本轴**内直接对比任意 Git commit / tag / branch，把历史结构异变直接渲染到主画布，并支持一键导出 Markdown / JSON 报告。
+- **零配置开箱即用 + 可选 `scada.yaml`**：没有配置文件时自动按目录推导分层，并开启内置稳态观测（运行时循环依赖与大文件阈值）；放入 `scada.yaml` 后即可开启自定义分层、跨层白名单/禁区与 `fileKinds` 职责检查。
+
+---
+
+## 实机效果图
+
+### L2 目录包裹块与 L3 文件详情跳转
+
+点入 `cli-entry` 后自动按真实子目录分组（`（层根）`、`entry`、`entry/commands`、`entry/http`、`entry/mcp`）；点选 `cli.ts` 后仅保留自身与直接上下游明亮、视口保持不动，右侧面板列出顶层声明（可直跳行号）与依赖明细：
+
+<img src="./docs/assets/drilldown-l2-l3.png" alt="Code SCADA L2 目录包裹块与 L3 文件详情" width="100%" />
+
+### 仓库全景双层嵌套图（`层 > 子目录 > 文件`）
+
+Code SCADA 自扫本仓库全部 3 个包、13 个架构层、71 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
+
+<img src="./docs/assets/panorama-all.png" alt="Code SCADA 仓库全景架构图" width="100%" />
+
+---
+
+## 架构概览
+
+```mermaid
+flowchart LR
+  subgraph Input["只读输入源"]
+    SRC["工作区源码<br/>(fs.watch)"]
+    GIT["Git 历史<br/>(ls-tree / show)"]
+    CFG["scada.yaml<br/>(可选)"]
+    AGT["外部 Agent / 脚本<br/>(意图上报)"]
+  end
+
+  subgraph Core["packages/core (纯函数 DSP 内核 · 零 I/O · 零 LLM)"]
+    ADP["TsAdapter<br/>ts.createSourceFile"]
+    CAN["Canonicalizer<br/>POSIX + 固定排序"]
+    SNAP["Snapshot<br/>files[] + edges[]"]
+    PROJ["LayerProjector<br/>path 到 layer"]
+    DIFF["DiffEngine<br/>StructuralDelta"]
+    ALRT["AlertEngine<br/>只亮灯不阻断"]
+  end
+
+  subgraph Runtime["packages/cli (本地运行时与遥测宿主)"]
+    WCH["Watcher + WS"]
+    GRD["GitReader + .scada/cache"]
+    SRV["HTTP 服务 + 静态托管"]
+    JNL["Journal 存储<br/>.scada/journal.jsonl"]
+    MCP["极薄 MCP Stdio"]
+  end
+
+  subgraph Web["packages/web (ISA-101 大屏)"]
+    UI["L1 / L2 / L3 / 全景<br/>Cytoscape + ELK Worker"]
+    HB["HostBridge<br/>vscode:// URI"]
+  end
+
+  SRC --> WCH --> ADP
+  GIT --> GRD --> ADP
+  ADP --> CAN --> SNAP
+  SNAP --> PROJ
+  SNAP --> DIFF
+  PROJ --> DIFF
+  PROJ --> ALRT
+  CFG -.-> PROJ
+  CFG -.-> ALRT
+  DIFF -->|"当刻 StructuralDelta"| JNL
+  AGT -->|"HTTP / CLI / MCP"| SRV
+  AGT -.-> MCP -.-> JNL
+  SRV --> JNL
+  PROJ --> SRV
+  DIFF --> SRV
+  ALRT --> SRV
+  SRV -->|"HTTP + WS"| UI
+  UI -->|"openInEditor"| HB
+```
+
+---
+
+## 快速开始
+
+> **说明**：当前尚未发布独立 npm 包，请直接从源码构建运行（需 Node.js `>=20.11` 与 `pnpm`）。
+
+```bash
+git clone https://github.com/chinee0/Code_Scada.git
+cd Code_Scada
+pnpm install
+pnpm build
+
+# 1) 监视任意本地 TypeScript 仓库（零配置即可启动）
+node packages/cli/dist/bin.js dev --root /path/to/your-ts-repo
+
+# 2) 或直接查看 Code SCADA 本仓库自身架构
+node packages/cli/dist/bin.js dev --root .
+```
+
+浏览器打开 **[http://127.0.0.1:6205](http://127.0.0.1:6205)**，修改并保存任意源码文件即可看到大屏与计数器实时刷新。
+
+---
+
+## CLI 命令
+
+```bash
+code-scada dev    [--root <dir>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada diff   <base> [head] [--root <dir>] [--json] [--include-tests]
+code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>]
+code-scada export [--format md|json] [--out <file>] [--current] [--root <dir>]
+code-scada mcp    [--root <dir>]
+```
+
+- **`dev`**：启动目录监听、本地 HTTP/WS 服务（默认端口 `6205`）与静态前端托管；传 `--mcp` 时只跑 MCP stdio，不起 HTTP。
+- **`diff <base> [head]`**：纯内存对比两个 Git ref（省略 `head` 时与当前工作区对比），完全不碰工作区文件。
+- **`report`**：上报主观意图；自动探测匹配同仓库 `localRoot` 的运行中 `dev` 服务（触发大屏实时推送），未检测到则直接写 `.scada/journal.jsonl`。
+- **`export`**：导出 Journal 历史记录，或加 `--current` 导出当刻异变（支持 `md` / `json`）。
+- **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。
+- **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数或 `--root` 错误、`1` 内部异常。
+
+---
+
+## 配置：`scada.yaml`（可选）
+
+在目标仓库根目录放置 `scada.yaml` 即可启用自定义规则（可参考仓库内的 [scada.yaml](./scada.yaml) 与 [scada.example.yaml](./scada.example.yaml)）：
+
+```yaml
+layers:
+  ui: ['src/ui/']
+  session: ['src/session/']
+  core: ['src/core/']
+  state: ['src/state/']
+
+rules:
+  # 白名单：只有列出的跨层方向放行；同层依赖永远默认允许
+  allowed:
+    - { from: ui, to: [state, core] }
+    - { from: session, to: [core, state] }
+    - { from: core, to: [state] }
+
+  # 显式禁区：优先级高于 allowed，把设计禁忌直接写进配置
+  forbidden:
+    - { from: ui, to: [session], reason: 'ui 不得直接依赖 session' }
+
+  # 检查文件级运行时循环依赖（排除 type-only）与层间循环
+  noCycles: true
+
+  # 基于快照 topLevelDecls 检查文件职责，不重读源码
+  # 注意：`const fn = () => {}` 按初始化表达式归为 function
+  fileKinds:
+    - { pattern: 'define_*.ts', allow: [const, function], forbid: [class] }
+    - { pattern: 'type_*.ts', allow: [interface, type], forbid: [const, function, class] }
+
+  # true 时才让纯 type-only 跨层导入也亮红灯；默认 false
+  typeOnlyCrossLayer: false
+
+  # 未命中任何层的内部文件处理策略：notice（琥珀提示）或 silent（静默）
+  unlayered: notice
+
+steadyState:
+  enabled: true
+  largeFileLoc: 400
+
+sampling:
+  includeTests: false     # 默认排除 *.test.* / *.spec.* / __tests__/ / *.min.js / *.bundle.js
+  exclude: ['scripts']
+```
+
+### 保守判定口径（宁漏勿误）
+
+- 仅对解析确定性为 `confidence: "certain"` 的内部依赖判定跨层告警；解析不到的路径只画虚线、不亮红灯。
+- `node_modules` / `node:*` 外部依赖不参与跨层判定。
+- 纯类型引用（`import type { A }`、`import { type A }`、`export type { A } from`）默认不触发跨层红灯与循环依赖告警。
+
+---
+
+## Agent 与 MCP 上报接口
+
+三种调用方式底层共用同一套会话与异变绑定逻辑，不绑定任何特定 Agent 框架：
+
+### 1. CLI
+
+```bash
+node packages/cli/dist/bin.js report \
+  --root /path/to/repo \
+  --feature "加入会话恢复" \
+  --measures "在 session/ 新增 2 个恢复函数并接入 UI" \
+  --actor "coding-agent"
+```
+
+### 2. HTTP (`POST /api/journal`)
+
+```bash
+curl -X POST http://127.0.0.1:6205/api/journal \
+  -H "content-type: application/json" \
+  -d '{"feature":"加入会话恢复","measures":"改动 session/ 下 3 个文件","actor":"coding-agent"}'
+```
+
+返回 `201`，响应体中的 `delta` 即为服务端同一刻捕获的客观 `StructuralDelta`。
+
+### 3. MCP (`stdio`)
+
+在支持 MCP 的客户端配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "code-scada": {
+      "command": "node",
+      "args": ["/path/to/Code_Scada/packages/cli/dist/bin.js", "mcp", "--root", "/path/to/your-ts-repo"]
+    }
+  }
+}
+```
+
+提供两个标准工具：
+- `get_architecture_state`：刷新内存快照并返回精简的层态势、告警列表与当前异变。
+- `report_change`：刷新快照并将 `{ feature, measures, notes?, actor? }` 与当刻 `StructuralDelta` 绑定追加进 `.scada/journal.jsonl`。
+
+---
+
+## HTTP & WebSocket 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`localRoot` 与 `editorScheme` |
+| `GET` | `/api/git/refs` | 分支 / tag / 最近 30 条 commit / 解析后的 GitHub HTTPS 地址（非 GitHub 为 `null`） |
+| `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
+| `GET` | `/api/journal` | 查询 `.scada/journal.jsonl` 中的历史意图与异变记录 |
+| `POST` | `/api/journal` | 上报 `{ feature, measures, notes?, actor? }` 并自动绑定当刻 `StructuralDelta`（返回 `201`） |
+| `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | 导出 Markdown 或 JSON 报告（带附件下载头） |
+| `POST` | `/api/baseline/reset` | 将当前基线重置为此刻工作区快照 |
+| `GET` | `/api/health` | 健康检查（`{ "ok": true }`） |
+| `WS` | `/ws` | 连接后推送全量初始态，文件变化或收到上报后实时推送更新 |
+
+---
+
+## 仓库结构与自检
+
+本项目三个包均采用严格**四层单向架构**，并通过仓库根目录的 [scada.yaml](./scada.yaml) 自我看守：
+
+```text
+packages/
+├── core/   # 纯函数 DSP 内核（零常驻 I/O、零 LLM、零退出码）
+│   └── src/ { index.ts, model/, extract/, analyze/, delta/ }
+├── cli/    # 本地运行时宿主（Watcher、HTTP/WS、纯内存 GitReader、Store、MCP）
+│   └── src/ { bin.ts, index.ts, entry/, session/, drivers/, shared/ }
+└── web/    # ISA-101 大屏（React + Cytoscape + ELK Worker，经 HostBridge 解耦）
+    └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
+```
+
+本地运行产物存放在 `.scada/`（默认已加入 `.gitignore`）：
+- `.scada/cache/<sha>.json` — 历史 commit 快照缓存（校验 `schemaVersion` 与采样口径指纹）。
+- `.scada/journal.jsonl` — 追加式意图与异变记录。
+- 当前工作区快照**永远从磁盘实时重算**，绝不读缓存冒充当前状态。
+
+---
+
+## 路线图与边界
+
+### 当前进展与规划
+- **M1（已完成）**：TypeScript AST（`imports` + `export ... from` 重导出 + 顶层声明）、ISA-101 L1/L2/L3/全景界面、ELK `round-segments` 避障走线、`fs.watch` + WS 实时推送、纯内存 Git 历史对比与画布回放、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
+- **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取；Python `LanguageAdapter`；基于 `HostBridge` 的 `<150` 行 Electron 薄桌面壳。
+
+### 明确不做
+- CI 阻断门禁或基于架构告警的非零退出码
+- 审批签字与例外豁免流程
+- LLM 猜测连线或生成式结论
+
+---
+
+## 本地开发
+
+```bash
+pnpm install
+pnpm build       # 构建 core / web (Vite + 清理校验) / cli，并拷贝静态资源进 cli/dist/web
+pnpm typecheck   # 对三个包及全部 *.test.ts / *.test.tsx 执行类型检查
+pnpm test        # 运行 Vitest 全量单测（26 文件 / 269 用例通过）
+```
+
+---
+
+## 开源协议
+
+[MIT](./LICENSE) © 2026 chinee0

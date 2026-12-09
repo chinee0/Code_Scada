@@ -1,0 +1,156 @@
+/**
+ * 采样规则：哪些文件进快照。
+ *
+ * 默认排除的面（用户 Step 2 裁决 §6#11）：
+ * - 依赖与产物目录：`node_modules/`、`dist/`、`build/`、`out/`、`coverage/`、`.next/`、`.turbo/`
+ * - 运行态与版本库：`.scada/`、`.git/`
+ * - 测试文件：`*.test.*`、`*.spec.*`，以及 `__tests__/`、`__mocks__/`、`__fixtures__/`
+ *
+ * 刻意**不**排除名为 `test/`、`tests/` 的目录：很多仓库把真实源码放在这种目录里，
+ * 按目录名一刀切会静默吞掉半个仓库。文件名模式已经覆盖了绝大多数测试文件。
+ *
+ * 开关：`--include-tests` 或 `scada.yaml` 里 `sampling.includeTests: true`
+ * 可把测试文件重新纳入（例如想观察测试本身的依赖结构）。
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join, sep } from 'node:path';
+
+/** 会被解析的后缀。与 `@code-scada/core` 的 TS 适配器保持一致。 */
+export const SOURCE_EXTENSIONS: readonly string[] = [
+  '.ts',
+  '.tsx',
+  '.mts',
+  '.cts',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+];
+
+/** 默认跳过的目录名（任意层级）。 */
+export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
+  'node_modules',
+  'dist',
+  'build',
+  'out',
+  'coverage',
+  '.git',
+  '.scada',
+  '.next',
+  '.turbo',
+  '.cache',
+  '.idea',
+];
+
+const TEST_DIRS: readonly string[] = ['__tests__', '__mocks__', '__fixtures__'];
+const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+
+/**
+ * 第三方构建产物：压缩/打包后的库会被当成"业务层文件"混进图里
+ * （`pdf.min.js`、`vendor.bundle.js` 这类）。它们不是我们写的代码，不该出现在结构图上。
+ */
+const VENDOR_BUNDLE_RE = /\.(min|bundle)\.[cm]?js$/;
+
+export interface SamplingOptions {
+  /** true 时把测试文件/测试目录也纳入采样。默认 false。 */
+  readonly includeTests: boolean;
+  /** 额外排除项：目录名（任意层级）或路径前缀（相对采样根）。 */
+  readonly exclude: readonly string[];
+}
+
+export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude: [] };
+
+/**
+ * 采样参数的指纹。
+ *
+ * 历史快照缓存必须区分采样口径：同一个 commit，`--include-tests` 与否产出的是**两张不同的图**。
+ * 只按 sha 缓存会让第二次带不同参数的调用读到上一次的结果，而且是静默的错。
+ */
+export function samplingFingerprint(options: SamplingOptions): string {
+  const key = `${options.includeTests ? '1' : '0'}|${[...options.exclude].sort().join(',')}`;
+  return createHash('sha1').update(key, 'utf8').digest('hex').slice(0, 8);
+}
+
+export const DEFAULT_SAMPLING_FINGERPRINT = samplingFingerprint(DEFAULT_SAMPLING);
+
+export function toPosix(value: string): string {
+  return value.split(sep).join('/').replace(/\\/g, '/');
+}
+
+export function isSourceFile(relPath: string): boolean {
+  if (VENDOR_BUNDLE_RE.test(relPath)) return false;
+  return SOURCE_EXTENSIONS.some((ext) => relPath.toLowerCase().endsWith(ext));
+}
+
+export function isTestFile(relPath: string): boolean {
+  return TEST_FILE_RE.test(relPath);
+}
+
+export function isInTestDir(relPath: string): boolean {
+  const segments = relPath.split('/');
+  segments.pop();
+  return segments.some((segment) => TEST_DIRS.includes(segment));
+}
+
+export function isExcludedPath(relPath: string, exclude: readonly string[]): boolean {
+  const segments = relPath.split('/');
+  segments.pop();
+  if (segments.some((segment) => DEFAULT_EXCLUDED_DIRS.includes(segment))) return true;
+  return exclude.some((entry) => {
+    const trimmed = entry.replace(/\/+$/, '');
+    if (trimmed === '') return false;
+    if (trimmed.includes('/')) return relPath === trimmed || relPath.startsWith(`${trimmed}/`);
+    // 裸名既可能是目录名，也可能是**根下某个文件**（如 vitest.config.ts）。
+    // 只判目录段会把根文件漏掉，于是它变成 _unlayered 并亮琥珀。
+    return relPath === trimmed || segments.includes(trimmed);
+  });
+}
+
+/** 单个路径是否应进入快照。纯函数，Git 路径与工作区路径共用一套判定。 */
+export function shouldSample(relPath: string, options: SamplingOptions = DEFAULT_SAMPLING): boolean {
+  if (relPath === '') return false;
+  if (!isSourceFile(relPath)) return false;
+  if (isExcludedPath(relPath, options.exclude)) return false;
+  if (!options.includeTests && (isTestFile(relPath) || isInTestDir(relPath))) return false;
+  return true;
+}
+
+/**
+ * 递归扫描工作区，返回 `相对路径(POSIX) → 源码文本`。
+ *
+ * 只有 `packages/cli` 允许读盘；core 收到的永远是这张内存 Map。
+ */
+export function collectWorkspaceFiles(
+  root: string,
+  options: SamplingOptions = DEFAULT_SAMPLING,
+): Map<string, string> {
+  const files = new Map<string, string>();
+  const walk = (absoluteDir: string, relativeDir: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(absoluteDir, { withFileTypes: true });
+    } catch {
+      return; // 权限不足或目录在遍历中被删除：静默跳过，不中断整次采样
+    }
+    for (const entry of entries) {
+      const relative = relativeDir === '' ? entry.name : `${relativeDir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (DEFAULT_EXCLUDED_DIRS.includes(entry.name)) continue;
+        if (options.exclude.includes(entry.name)) continue;
+        walk(join(absoluteDir, entry.name), relative);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!shouldSample(relative, options)) continue;
+      try {
+        files.set(relative, readFileSync(join(absoluteDir, entry.name), 'utf8'));
+      } catch {
+        // 读失败（例如并发删除）就跳过，宁可少一个文件也不让整次采样失败
+      }
+    }
+  };
+  walk(root, '');
+  return files;
+}

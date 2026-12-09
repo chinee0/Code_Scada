@@ -1,0 +1,247 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+import { JournalError, readJournalEntries } from '../drivers/store/journal.js';
+import { silentLogger } from '../shared/log.js';
+import { computeRefDiff } from './snapshot-loader.js';
+import { WorkspaceRuntime } from './workspace-session.js';
+
+let root = '';
+
+function seed(): void {
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'scada-runtime-'));
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe('运行期 · 非 Git 目录的基线语义', () => {
+  it('基线取启动时刻快照，初始异变为空', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+
+    expect(runtime.state.git.isRepository).toBe(false);
+    expect(runtime.state.baseline.label).toEqual({ kind: 'workspace' });
+    expect(runtime.state.baseline.sha).toBeNull();
+    expect(runtime.state.snapshot.files.map((file) => file.path)).toEqual(['src/a.ts']);
+    expect(runtime.state.delta.summary).toBe('无结构变化');
+  });
+
+  it('applyChanges 后异变累积到基线之外', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+
+    runtime.applyChanges(
+      new Map([['src/b.ts', 'export function handler(): void {}\nexport const k = 1;\n']]),
+    );
+
+    const state = runtime.state;
+    expect(state.delta.files.added).toEqual(['src/b.ts']);
+    expect(state.delta.declsAdded.map((decl) => decl.name).sort()).toEqual(['handler', 'k']);
+    expect(state.delta.summary).toContain('新增 1 个文件');
+  });
+
+  it('删除文件同样体现在异变里', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    runtime.applyChanges(new Map([['src/a.ts', null]]));
+    expect(runtime.state.delta.files.removed).toEqual(['src/a.ts']);
+    expect(runtime.state.snapshot.files).toHaveLength(0);
+  });
+
+  it('resetBaseline 之后异变清零', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    runtime.applyChanges(new Map([['src/b.ts', 'export const b = 2;\n']]));
+    expect(runtime.state.delta.summary).not.toBe('无结构变化');
+
+    runtime.resetBaseline();
+    expect(runtime.state.delta.summary).toBe('无结构变化');
+    expect(runtime.state.snapshot.files).toHaveLength(2);
+  });
+
+  it('被采样规则排除的路径即使上报也不进快照', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    runtime.applyChanges(new Map([['node_modules/pkg/x.ts', 'export const x = 1;\n']]));
+    expect(runtime.state.snapshot.files.map((file) => file.path)).toEqual(['src/a.ts']);
+  });
+
+  it('.test.ts 默认不计入，--include-tests 才计入', () => {
+    seed();
+    writeFileSync(join(root, 'src', 'a.test.ts'), 'export const t = 1;\n');
+
+    const without = WorkspaceRuntime.create({ root, logger: silentLogger });
+    expect(without.state.snapshot.files.map((file) => file.path)).toEqual(['src/a.ts']);
+
+    const withTests = WorkspaceRuntime.create({ root, logger: silentLogger, includeTests: true });
+    expect(withTests.state.snapshot.files.map((file) => file.path)).toEqual([
+      'src/a.test.ts',
+      'src/a.ts',
+    ]);
+  });
+});
+
+describe('运行期 · 有 Git 时基线是 HEAD', () => {
+  it('未提交的工作区改动相对于 HEAD 成为异变', () => {
+    seed();
+    const git = (args: readonly string[]): string =>
+      execFileSync('git', [...args], { cwd: root, encoding: 'utf8' });
+    git(['init', '-q']);
+    writeFileSync(join(root, '.gitignore'), '.scada/\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v1']);
+
+    // 提交之后再改一处，让它成为"相对基线"的异变
+    writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
+
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    const state = runtime.state;
+
+    expect(state.git.isRepository).toBe(true);
+    expect(state.baseline.label.kind).toBe('git');
+    expect(state.baseline.sha).toMatch(/^[0-9a-f]{40}$/);
+    expect(state.delta.declsAdded.map((decl) => decl.name)).toEqual(['b']);
+    expect(state.delta.files.changed).toEqual(['src/a.ts']);
+  });
+
+  it('读 HEAD 快照会写 .scada/cache 且不被 git 看到', () => {
+    seed();
+    const git = (args: readonly string[]): string =>
+      execFileSync('git', [...args], { cwd: root, encoding: 'utf8' });
+    git(['init', '-q']);
+    writeFileSync(join(root, '.gitignore'), '.scada/\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v1']);
+
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    const sha = runtime.state.baseline.sha;
+    expect(sha).not.toBeNull();
+    expect(existsSync(join(root, '.scada', 'cache', `${String(sha)}.json`))).toBe(true);
+    expect(git(['status', '--porcelain']).trim()).toBe('');
+  });
+});
+
+describe('运行期 · commit 后基线自动推进', () => {
+  const makeGit = (): ((args: readonly string[]) => string) => {
+    seed();
+    const git = (args: readonly string[]): string =>
+      execFileSync('git', [...args], { cwd: root, encoding: 'utf8' });
+    git(['init', '-q']);
+    writeFileSync(join(root, '.gitignore'), '.scada/\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v1']);
+    return git;
+  };
+
+  it('dev 挂着期间 git commit，基线切到新 HEAD 且异变归零', () => {
+    const git = makeGit();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+
+    const firstHead = runtime.state.git.head;
+    expect(firstHead).not.toBeNull();
+    expect(runtime.state.baseline.sha).toBe(firstHead);
+    expect(runtime.state.delta.summary).toBe('无结构变化');
+
+    writeFileSync(join(root, 'src', 'b.ts'), 'export const b = 2;\n');
+    const applied = runtime.applyChanges(new Map([['src/b.ts', 'export const b = 2;\n']]));
+    expect(applied.delta.files.added).toEqual(['src/b.ts']);
+
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v2']);
+
+    const state = runtime.checkGitHead();
+    expect(state.git.head).not.toBe(firstHead);
+    expect(state.baseline.label.kind).toBe('git');
+    expect(state.baseline.sha).toBe(state.git.head);
+    expect(state.delta.summary).toBe('无结构变化');
+  });
+
+  it('reportIntent 之前也会对齐 HEAD（base 记的是新 sha）', () => {
+    const git = makeGit();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+
+    writeFileSync(join(root, 'src', 'c.ts'), 'export const c = 3;\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v2']);
+
+    const entry = runtime.reportIntent({ feature: 'commit 之后上报', measures: '无' });
+    expect(entry.base).toEqual({ kind: 'git', ref: runtime.state.git.head });
+    expect(runtime.state.delta.summary).toBe('无结构变化');
+  });
+});
+
+describe('版本轴 · includeGraph', () => {
+  it('head 侧附带快照/投影/告警，base 侧不附带', () => {
+    seed();
+    const git = (args: readonly string[]): string =>
+      execFileSync('git', [...args], { cwd: root, encoding: 'utf8' });
+    git(['init', '-q']);
+    writeFileSync(join(root, '.gitignore'), '.scada/\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v1']);
+    writeFileSync(join(root, 'src', 'b.ts'), 'export const b = 2;\n');
+    git(['add', '-A']);
+    git(['-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'v2']);
+
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    const result = computeRefDiff({
+      runtime,
+      baseRef: 'HEAD~1',
+      headRef: 'HEAD',
+      logger: silentLogger,
+      includeGraph: true,
+    });
+
+    expect(result.head.snapshot?.files.map((file) => file.path)).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(result.head.projection?.names.length).toBeGreaterThan(0);
+    expect(Array.isArray(result.head.alerts)).toBe(true);
+    expect(result.base.snapshot).toBeUndefined();
+    expect(result.delta.files.added).toEqual(['src/b.ts']);
+  });
+});
+
+describe('运行期 · 意图通道', () => {
+  it('reportIntent 把当刻异变绑进同一条记录并落盘', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    runtime.applyChanges(new Map([['src/b.ts', 'export const b = 2;\n']]));
+
+    const entry = runtime.reportIntent({
+      feature: '加入 b 常量',
+      measures: '新增 src/b.ts',
+      actor: 'vitest',
+      notes: '手工验证',
+    });
+
+    expect(entry.feature).toBe('加入 b 常量');
+    expect(entry.actor).toBe('vitest');
+    expect(entry.notes).toBe('手工验证');
+    expect(entry.delta.files.added).toEqual(['src/b.ts']);
+    expect(entry.base).toEqual({ kind: 'workspace' });
+
+    const stored = readJournalEntries(root);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.feature).toBe('加入 b 常量');
+    expect(stored[0]?.delta.summary).toContain('新增 1 个文件');
+    expect(readFileSync(join(root, '.scada', 'journal.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('空 feature / 空 measures 被拒绝', () => {
+    seed();
+    const runtime = WorkspaceRuntime.create({ root, logger: silentLogger });
+    expect(() => runtime.reportIntent({ feature: '  ', measures: 'x' })).toThrow(JournalError);
+    expect(() => runtime.reportIntent({ feature: 'x', measures: '' })).toThrow(JournalError);
+    expect(() => runtime.reportIntent(null)).toThrow(JournalError);
+  });
+});

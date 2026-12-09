@@ -1,0 +1,52 @@
+# Code SCADA · scada.yaml 样例（v0.2）
+#
+# 放到仓库根，文件名固定为 scada.yaml。**没有这个文件也能跑**：
+# 零配置模式会按目录自动推导分层，并开启内置稳态观测（运行时环 + 大文件）。
+#
+# 三条口径，别按 v0.1 的印象来用：
+# 1. 规则**只用于亮灯**（红/黄 + 着色），绝不产生退出码、绝不阻断开发。
+# 2. 边的判定只认 `confidence: certain`；解析不到的依赖只画虚线，不判红。
+# 3. `import type` 与内联 `type` 修饰符默认**不算**跨层红灯（见 typeOnlyCrossLayer）。
+
+layers:
+  ui: ['src/ui/']
+  session: ['src/session/']
+  core: ['src/core/']
+  state: ['src/state/']
+
+rules:
+  # 白名单：只有这里列出的方向才放行。同层依赖永远默认放行，不必列。
+  # 一旦写了 allowed，任何没列出的跨层方向都会亮红灯。
+  allowed:
+    - { from: ui, to: [state, core] }
+    - { from: session, to: [core, state] }
+    - { from: core, to: [state] }
+
+  # 显式禁区：优先级高于 allowed，用来把"为什么不行"写在配置里而不是 wiki 里。
+  forbidden:
+    - { from: ui, to: [session], reason: 'ui 不得依赖 session' }
+    - { from: core, to: [session], reason: 'core 不得反向依赖 session' }
+
+  # 环：只看文件级运行时 imports（type-only 不算）与层间循环。
+  noCycles: true
+
+  # 文件顶层声明职责。判据是 topLevelDecls，不重读源码。
+  #
+  # ⚠ 注意：`const defineFoo = () => {}` 会被归类为 **function**，不是 const。
+  #   因为判据是初始化表达式而不是声明关键字。所以下面这条 allow: [const]
+  #   会抓住箭头函数式的 define —— 如果你就是用箭头函数写 define 的，
+  #   这条规则应该写成 allow: [const, function] 或干脆别开。
+  fileKinds:
+    - { pattern: 'define_*.ts', allow: [const, function], forbid: [class] }
+    - { pattern: 'type_*.ts', allow: [interface, type], forbid: [const, function, class] }
+
+  # true 时让 type-only 的跨层边也亮红灯。默认 false（类型依赖不算架构污染）。
+  typeOnlyCrossLayer: false
+
+  # 依赖进出"未归层文件"时的处置：silent 完全静默 / notice 给 amber 提示（默认）。
+  unlayered: notice
+
+# 内置稳态观测。enabled: false 可整体关掉。
+steadyState:
+  enabled: true
+  largeFileLoc: 400

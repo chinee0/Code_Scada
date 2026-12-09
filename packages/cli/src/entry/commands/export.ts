@@ -1,0 +1,51 @@
+/**
+ * `export`：导出 Journal 存档或当前结构异变。
+ *
+ * 默认导出 Journal（人不常驻，存档更重要）；`--current` 导出当刻异变。
+ * 两条路都不直接碰 `drivers/`：存档走 session 的渲染端口，当前异变走会话对象。
+ */
+
+import { writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+import { renderJournalReport } from '../../session/report-client.js';
+import { WorkspaceRuntime } from '../../session/workspace-session.js';
+import type { Logger } from '../../shared/log.js';
+
+export interface ExportOptions {
+  readonly root: string;
+  readonly format: 'md' | 'json';
+  readonly out: string | null;
+  readonly current: boolean;
+  readonly includeTests: boolean | null;
+  readonly configPath: string | null;
+  readonly logger: Logger;
+}
+
+function emit(text: string, out: string | null, logger: Logger): void {
+  if (out === null) {
+    process.stdout.write(text);
+    return;
+  }
+  const target = resolve(out);
+  writeFileSync(target, text, 'utf8');
+  logger.info(`已写入 ${target}`);
+}
+
+export async function runExport(options: ExportOptions): Promise<number> {
+  if (!options.current) {
+    // 存档导出不需要快照，避免为了一次导出全量扫仓库。
+    emit(renderJournalReport(options.root, options.format), options.out, options.logger);
+    return 0;
+  }
+
+  const runtime = WorkspaceRuntime.create({
+    root: options.root,
+    includeTests: options.includeTests,
+    configPath: options.configPath,
+    logger: options.logger,
+  });
+  const report = runtime.exportReport({ format: options.format, scope: 'current' });
+  emit(report.body, options.out, options.logger);
+  return 0;
+}
