@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#three-hard-guarantees)
-[![Tests](https://img.shields.io/badge/Tests-290%20passing-22c55e)](#development)
+[![Tests](https://img.shields.io/badge/Tests-302%20passing-22c55e)](#development)
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -337,7 +337,7 @@ Local runtime state lives in `.scada/` (gitignored by default):
 pnpm install
 pnpm build       # Builds core, web (Vite + clean check), cli, and copies web dist into cli/dist/web
 pnpm typecheck   # Type-checks all 3 packages including *.test.ts / *.test.tsx
-pnpm test        # Runs Vitest suite (26 files / 290 tests passing)
+pnpm test        # Runs Vitest suite (26 files / 302 tests passing)
 ```
 
 ---

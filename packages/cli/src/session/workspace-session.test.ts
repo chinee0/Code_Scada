@@ -5,8 +5,13 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { findGitRoot } from '../drivers/git/repo.js';
+import { warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
 import { JournalError, readJournalEntries } from '../drivers/store/journal.js';
+import { startWatcher } from '../drivers/watcher/watcher.js';
+import { DEFAULT_SAMPLING } from '../shared/sampling.js';
 import { silentLogger } from '../shared/log.js';
+import { readGitToken } from './baseline-sync.js';
 import { computeRefDiff } from './snapshot-loader.js';
 import { WorkspaceRuntime } from './workspace-session.js';
 
@@ -314,5 +319,133 @@ describe('运行期 · 子树聚焦与诊断', () => {
     const runtime = WorkspaceRuntime.create({ root: dir, logger: silentLogger });
     expect(runtime.state.diagnostics.join('')).toContain('tsconfig');
     expect(runtime.state.diagnostics.join('')).toContain('@/...');
+  });
+});
+
+describe('运行期 · --root 位于仓库子目录', () => {
+  let repoRoot = '';
+  let sub = '';
+
+  function gitIn(args: readonly string[]): void {
+    execFileSync('git', [...args], { cwd: repoRoot, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'scada-subrt-'));
+    sub = join(repoRoot, 'apps', 'web');
+    mkdirSync(join(sub, 'src'), { recursive: true });
+    gitIn(['init', '-q']);
+    gitIn(['config', 'user.email', 't@example.com']);
+    gitIn(['config', 'user.name', 'tester']);
+    writeFileSync(join(sub, 'src', 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(join(sub, 'src', 'b.ts'), 'export const b = 1;\n');
+    gitIn(['add', '.']);
+    gitIn(['commit', '-q', '-m', 'v1']);
+    writeFileSync(join(sub, 'src', 'a.ts'), 'export const a = 2;\n');
+    writeFileSync(join(sub, 'src', 'c.ts'), 'export const c = 3;\n');
+    gitIn(['add', '.']);
+    gitIn(['commit', '-q', '-m', 'v2']);
+  });
+
+  afterEach(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  it('基线取 HEAD 快照（非 0 文件），未提交修改只算 b.ts', () => {
+    writeFileSync(join(sub, 'src', 'b.ts'), 'export const b = 1;\nexport const b2 = 2;\n');
+    const runtime = WorkspaceRuntime.create({ root: sub, logger: silentLogger });
+
+    expect(runtime.state.baseline.label.kind).toBe('git');
+    expect(runtime.state.snapshot.files).toHaveLength(3);
+    expect(runtime.state.delta.files.added).toEqual([]);
+    expect(runtime.state.delta.files.changed).toEqual(['src/b.ts']);
+  });
+
+  it('computeDiff(HEAD~1..HEAD) 能检出 c.ts 新增', () => {
+    const runtime = WorkspaceRuntime.create({ root: sub, logger: silentLogger });
+    const diff = runtime.computeDiff({ baseRef: 'HEAD~1', headRef: 'HEAD' });
+    expect(diff.delta.files.added).toEqual(['src/c.ts']);
+    expect(diff.base.sha).not.toBeNull();
+    expect(diff.head.sha).not.toBeNull();
+  });
+
+  it('配合 scope 时同样正常', () => {
+    writeFileSync(join(sub, 'src', 'b.ts'), 'export const b = 1;\nexport const b3 = 3;\n');
+    const runtime = WorkspaceRuntime.create({ root: sub, logger: silentLogger, scope: ['src'] });
+    expect(runtime.state.snapshot.files).toHaveLength(3);
+    expect(runtime.state.delta.files.changed).toEqual(['src/b.ts']);
+  });
+
+  it('readGitToken 能感知父级 .git 的新 commit', () => {
+    const before = readGitToken(sub);
+    expect(before).not.toBeNull();
+    writeFileSync(join(sub, 'src', 'd.ts'), 'export const d = 1;\n');
+    gitIn(['add', '.']);
+    gitIn(['commit', '-q', '-m', 'v3']);
+    expect(readGitToken(sub)).not.toBe(before);
+  });
+
+  it('watcher 在子目录下也能感知父级 .git 变化', async () => {
+    let hits = 0;
+    const handle = startWatcher({
+      root: sub,
+      sampling: DEFAULT_SAMPLING,
+      logger: silentLogger,
+      onChanges: () => undefined,
+      onGitChange: () => {
+        hits += 1;
+      },
+    });
+    try {
+      writeFileSync(join(sub, 'src', 'e.ts'), 'export const e = 1;\n');
+      gitIn(['add', '.']);
+      gitIn(['commit', '-q', '-m', 'v4']);
+      const deadline = Date.now() + 8000;
+      while (hits === 0 && Date.now() < deadline) {
+        await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+      }
+      expect(hits).toBeGreaterThan(0);
+    } finally {
+      handle.close();
+    }
+  });
+});
+
+describe('store · .gitignore 向上检查', () => {
+  let repoRoot = '';
+  let sub = '';
+
+  beforeEach(() => {
+    repoRoot = mkdtempSync(join(tmpdir(), 'scada-ignore-'));
+    sub = join(repoRoot, 'apps', 'web');
+    mkdirSync(sub, { recursive: true });
+    mkdirSync(join(repoRoot, '.git'), { recursive: true });
+  });
+
+  afterEach(() => {
+    rmSync(repoRoot, { recursive: true, force: true });
+  });
+
+  it('仓库根 .gitignore 写了 .scada/ 时，子目录不误报', () => {
+    writeFileSync(join(repoRoot, '.gitignore'), 'node_modules/\n.scada/\n');
+    const warns: string[] = [];
+    warnIfScadaNotIgnored(sub, {
+      info: () => undefined,
+      warn: (message: string) => warns.push(message),
+      error: () => undefined,
+    } as never);
+    expect(warns).toEqual([]);
+  });
+
+  it('任何一层都没写 .scada/ 时仍然提示', () => {
+    writeFileSync(join(repoRoot, '.gitignore'), 'node_modules/\n');
+    const warns: string[] = [];
+    warnIfScadaNotIgnored(sub, {
+      info: () => undefined,
+      warn: (message: string) => warns.push(message),
+      error: () => undefined,
+    } as never);
+    expect(warns).toHaveLength(1);
+    expect(warns[0]).toContain('.scada/');
   });
 });

@@ -1,15 +1,16 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadSnapshotForRef } from '../../session/snapshot-loader.js';
 import { DEFAULT_SAMPLING } from '../../shared/sampling.js';
+import { warnIfScadaNotIgnored } from '../store/scada-dir.js';
 import { readCommitContent } from './reader.js';
 import { githubUrlFor, listCommits, parseGithubRemoteUrl } from './refs-info.js';
-import { GitAccessError, detectGit, listRefs, resolveRef, runGit } from './repo.js';
+import { GitAccessError, detectGit, findGitDir, findGitRoot, listRefs, resolveRef, runGit } from './repo.js';
 
 let repo = '';
 
@@ -195,5 +196,110 @@ describe('版本轴信息 · commits 与 GitHub 链接', () => {
     expect(githubUrlFor(repo)).toBeNull();
     git(['remote', 'add', 'origin', 'git@github.com:acme/scada-demo.git']);
     expect(githubUrlFor(repo)).toBe('https://github.com/acme/scada-demo');
+  });
+});
+
+describe('Git · --root 位于仓库子目录', () => {
+  let root = '';
+  let sub = '';
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'scada-subdir-'));
+    sub = join(root, 'apps', 'web');
+    mkdirSync(join(sub, 'src'), { recursive: true });
+    git(['init', '-q'], root);
+    git(['config', 'user.email', 't@example.com'], root);
+    git(['config', 'user.name', 'tester'], root);
+    writeFileSync(
+      join(sub, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
+    );
+    writeFileSync(join(sub, 'src', 'a.ts'), 'export const a = 1;\n');
+    writeFileSync(join(sub, 'src', 'b.ts'), 'export const b = 1;\n');
+    git(['add', '.'], root);
+    git(['commit', '-q', '-m', 'v1'], root);
+
+    writeFileSync(join(sub, 'src', 'a.ts'), 'export const a = 2;\n');
+    writeFileSync(join(sub, 'src', 'c.ts'), 'export const c = 3;\n');
+    git(['add', '.'], root);
+    git(['commit', '-q', '-m', 'v2'], root);
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it('findGitRoot / findGitDir 从子目录向上找到仓库根', () => {
+    expect(findGitRoot(sub)).toBe(resolve(root));
+    expect(findGitDir(sub)).toBe(join(resolve(root), '.git'));
+    // 仓库根自己也能找到
+    expect(findGitRoot(root)).toBe(resolve(root));
+  });
+
+  it('worktree / submodule 的 .git 文件能解析出真 gitdir', () => {
+    const realGit = join(resolve(root), '.git-real');
+    renameSync(join(resolve(root), '.git'), realGit);
+    writeFileSync(join(resolve(root), '.git'), 'gitdir: .git-real\n');
+    expect(findGitRoot(sub)).toBe(resolve(root));
+    expect(findGitDir(sub)).toBe(realGit);
+  });
+
+  it('readCommitContent 在子目录 cwd 下仍按仓库根口径列出文件（--full-tree）', () => {
+    const content = readCommitContent(sub, 'HEAD', DEFAULT_SAMPLING);
+    // 关键：路径相对**子目录**（不含 apps/web/ 前缀），且非 0
+    expect([...content.files.keys()].sort()).toEqual(['src/a.ts', 'src/b.ts', 'src/c.ts']);
+    expect(content.files.get('src/a.ts')).toContain('a = 2');
+    expect(content.tsconfigText).not.toBeNull();
+    expect(content.tsconfigText ?? '').toContain('"@/*"');
+    expect(content.skipped).toBe(0);
+  });
+});
+
+describe('store · .gitignore 边界语义', () => {
+  it('非 Git 目录下只检查采样根一层，不会越界去读父目录的 .gitignore', () => {
+    const outer = mkdtempSync(join(tmpdir(), 'scada-nongit-ignore-'));
+    try {
+      const child = join(outer, 'subproject');
+      mkdirSync(child, { recursive: true });
+      writeFileSync(join(outer, '.gitignore'), '.scada/\n');
+
+      const warns: string[] = [];
+      warnIfScadaNotIgnored(child, {
+        info: () => undefined,
+        warn: (message: string) => warns.push(message),
+        error: () => undefined,
+      } as never);
+      expect(warns).toHaveLength(1);
+    } finally {
+      rmSync(outer, { recursive: true, force: true });
+    }
+  });
+
+  it('父目录 .gitignore 中带前导斜杠的 /.scada/ 只匹配仓库根本身，不误判子目录已忽略', () => {
+    const gitRepo = mkdtempSync(join(tmpdir(), 'scada-rooted-ignore-'));
+    try {
+      const sub = join(gitRepo, 'apps', 'web');
+      mkdirSync(join(gitRepo, '.git'), { recursive: true });
+      mkdirSync(sub, { recursive: true });
+      writeFileSync(join(gitRepo, '.gitignore'), 'node_modules/\n/.scada/\n');
+
+      const rootWarns: string[] = [];
+      warnIfScadaNotIgnored(gitRepo, {
+        info: () => undefined,
+        warn: (message: string) => rootWarns.push(message),
+        error: () => undefined,
+      } as never);
+      expect(rootWarns).toEqual([]);
+
+      const subWarns: string[] = [];
+      warnIfScadaNotIgnored(sub, {
+        info: () => undefined,
+        warn: (message: string) => subWarns.push(message),
+        error: () => undefined,
+      } as never);
+      expect(subWarns).toHaveLength(1);
+    } finally {
+      rmSync(gitRepo, { recursive: true, force: true });
+    }
   });
 });

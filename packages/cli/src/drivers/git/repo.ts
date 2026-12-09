@@ -7,6 +7,8 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 /** 纯内存/只读子命令白名单。`checkout` / `stash` / `worktree` 永远不在这里。 */
 const ALLOWED_SUBCOMMANDS: ReadonlySet<string> = new Set([
@@ -134,4 +136,50 @@ export function resolveRef(cwd: string, ref: string): string | null {
 /** 采样根相对 Git 仓库根的前缀（如 `packages/core/`）；仓库根处为空串。 */
 export function showPrefix(cwd: string): string {
   return (runGit(cwd, ['rev-parse', '--show-prefix'], { allowFailure: true }) ?? '').trim();
+}
+
+/**
+ * 从 `root` 起逐级向上找**工作树根**（含 `.git` 的那一层）。
+ *
+ * 场景：`--root` 指向 `repo/apps/webapp`，而 `.git` 在 `repo/`。
+ * 所有"这个仓库是谁"的判断都必须走这里，不能再用 `join(root, '.git')`——
+ * 后者在子目录下恒为假，会让历史快照、.git 监听、.gitignore 检查同时静默失效。
+ *
+ * `.git` 可能是目录（普通仓库），也可能是文件（worktree / submodule，内容为 `gitdir: <path>`）。
+ */
+export function findGitRoot(root: string): string | null {
+  let dir = resolve(root);
+  for (let depth = 0; depth < 16; depth += 1) {
+    if (existsSync(join(dir, '.git'))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+/** 真正的 `.git` 目录；worktree/submodule 的 `.git` 文件会被解析成它指向的 gitdir。 */
+export function findGitDir(root: string): string | null {
+  const gitRoot = findGitRoot(root);
+  if (gitRoot === null) return null;
+
+  const candidate = join(gitRoot, '.git');
+  let stats;
+  try {
+    stats = statSync(candidate);
+  } catch {
+    return null;
+  }
+  if (stats.isDirectory()) return candidate;
+  if (!stats.isFile()) return null;
+
+  try {
+    const text = readFileSync(candidate, 'utf8');
+    const match = /^gitdir:\s*(.+)$/m.exec(text);
+    if (match === null) return null;
+    const target = resolve(gitRoot, (match[1] ?? '').trim());
+    return existsSync(target) ? target : null;
+  } catch {
+    return null;
+  }
 }

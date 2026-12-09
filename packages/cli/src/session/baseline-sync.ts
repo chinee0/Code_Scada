@@ -12,11 +12,12 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 
 import type { Alert, LayerProjection, RefLabel, Snapshot } from '@code-scada/core';
 
 import { detectGit } from '../drivers/git/repo.js';
+import { findGitDir } from '../drivers/git/repo.js';
 import type { GitStatus } from '../drivers/git/repo.js';
 import type { Logger } from '../shared/log.js';
 import type { SamplingOptions } from '../shared/sampling.js';
@@ -43,26 +44,19 @@ export type DeriveFn = (snapshot: Snapshot) => {
  * 直接读文件就能零成本判断"值不值得真去问 git"。
  */
 export function readGitToken(root: string): string | null {
-  let dir = root;
-  for (let depth = 0; depth < 16; depth += 1) {
-    const gitDir = join(dir, '.git');
-    if (existsSync(gitDir)) {
-      try {
-        const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
-        const match = /^ref:\s*(?<ref>.+)$/.exec(head);
-        if (match?.groups === undefined) return head; // detached HEAD：内容就是 sha
-        const refPath = join(gitDir, match.groups['ref'] ?? '');
-        const sha = existsSync(refPath) ? readFileSync(refPath, 'utf8').trim() : 'unborn';
-        return `${head}|${sha}`;
-      } catch {
-        return null;
-      }
-    }
-    const parent = dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
+  // 复用 findGitDir：--root 在子目录时，.git 在父级；worktree 的 .git 还是文件。
+  const gitDir = findGitDir(root);
+  if (gitDir === null) return null;
+  try {
+    const head = readFileSync(join(gitDir, 'HEAD'), 'utf8').trim();
+    const match = /^ref:\s*(?<ref>.+)$/.exec(head);
+    if (match?.groups === undefined) return head; // detached HEAD：内容就是 sha
+    const refPath = join(gitDir, match.groups['ref'] ?? '');
+    const sha = existsSync(refPath) ? readFileSync(refPath, 'utf8').trim() : 'unborn';
+    return `${head}|${sha}`;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 /** 读某个 commit 的快照并算好投影/告警；失败返回 null（调用方决定怎么退化）。 */

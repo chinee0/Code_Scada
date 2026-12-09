@@ -36,7 +36,11 @@ export function readCommitContent(
   ref: string,
   sampling: SamplingOptions,
 ): CommitContent {
-  const listing = runGit(cwd, ['ls-tree', '-r', '--name-only', '-z', ref], { allowFailure: true });
+  // `--full-tree` 是**必须**的：不加它，git 在子目录 cwd 下会先裁掉目录前缀，
+  // 后面再按 `showPrefix(cwd)` 过滤就一个都匹配不上 → 0 文件快照（而且会落盘缓存）。
+  const listing = runGit(cwd, ['ls-tree', '--full-tree', '-r', '--name-only', '-z', ref], {
+    allowFailure: true,
+  });
   if (listing === null) {
     throw new GitAccessError(`无法读取 Git 版本: ${ref}（ref 不存在或仓库不可读）`);
   }

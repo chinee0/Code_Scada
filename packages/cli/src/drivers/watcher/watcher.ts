@@ -13,6 +13,7 @@ import { existsSync, readFileSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
+import { findGitDir } from '../git/repo.js';
 import type { Logger } from '../../shared/log.js';
 import { shouldSample, toPosix } from '../../shared/sampling.js';
 import type { SamplingOptions } from '../../shared/sampling.js';
@@ -106,8 +107,9 @@ export function startWatcher(options: WatcherOptions): WatcherHandle {
   let gitWatcher: FSWatcher | null = null;
   let gitTimer: ReturnType<typeof setTimeout> | null = null;
   if (onGitChange !== undefined) {
-    const gitDir = join(root, '.git');
-    if (existsSync(gitDir)) {
+    // 向上找真正的 .git：--root 指到子目录时，仓库根在父级。
+    const gitDir = findGitDir(root);
+    if (gitDir !== null) {
       try {
         gitWatcher = watch(gitDir, { recursive: true }, () => {
           if (closed) return;
