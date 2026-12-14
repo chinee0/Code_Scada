@@ -11,6 +11,8 @@
   "packageManager": "pnpm@11.7.0",
   "scripts": {
     "build": "pnpm -r build && pnpm --filter @code-scada/cli run copy:web",
+    "desktop": "pnpm --filter @code-scada/desktop start",
+    "desktop:dev": "pnpm build && pnpm --filter @code-scada/desktop start",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck"

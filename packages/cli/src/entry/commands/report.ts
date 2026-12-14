@@ -12,8 +12,9 @@
 
 import { detectDevServer, postJournal } from '../../session/report-client.js';
 import type { ReportPayload } from '../../session/report-client.js';
-import { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { createRuntime } from '../../session/runtime-factory.js';
 import { DEFAULT_PORT, DETECT_TIMEOUT_MS } from '../../shared/constants.js';
+import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 
 export interface ReportOptions {
@@ -32,6 +33,8 @@ export interface ReportOptions {
   readonly scope: readonly string[];
   /** 显式 tsconfig（--tsconfig）；null 表示从 root 逐级向上查找。 */
   readonly tsconfigPath: string | null;
+  readonly lang: readonly LanguageId[] | null;
+  readonly pythonPaths: readonly string[];
   readonly logger: Logger;
 }
 
@@ -65,13 +68,15 @@ export async function runReport(options: ReportOptions): Promise<number> {
     options.logger.warn('改为直接写 .scada/journal.jsonl（未绑定运行中服务的内存状态）');
   }
 
-  const runtime = WorkspaceRuntime.create({
+  const runtime = await createRuntime({
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
     scope: options.scope,
     tsconfigPath: options.tsconfigPath,
     logger: options.logger,
+    lang: options.lang,
+    pythonPaths: options.pythonPaths,
   });
   const entry = runtime.reportIntent(payload);
 

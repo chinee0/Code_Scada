@@ -1,10 +1,18 @@
-/** 顶部状态栏：仓库 / 分支 / 心跳 / 三个计数器 / 视图开关 / 导出。 */
+/** 顶部状态栏：仓库热切换胶囊 / 分支 / 心跳 / 三个计数器 / 视图开关 / 导出。 */
 
-import type { ApiState } from '../drivers/api-types';
+import { useEffect, useRef, useState } from 'react';
+
+import type { ApiState, ApiWorkspaceInfo } from '../drivers/api-types';
+import type { HostBridge } from '../drivers/host-bridge';
 import type { Level } from '../drivers/level';
+import type { WorkspaceOpenInput } from '../session/useScadaSession';
+import { WorkspaceQuickSwitch, workspaceLanguage } from './WorkspaceSwitcher';
 
 interface StatusBarProps {
   readonly state: ApiState;
+  readonly workspace: ApiWorkspaceInfo | null;
+  readonly bridge: HostBridge;
+  readonly onOpenWorkspace: (input: WorkspaceOpenInput) => Promise<{ ok: boolean; error?: string }>;
   readonly connected: boolean;
   readonly level: Level;
   readonly onlyChanged: boolean;
@@ -29,6 +37,35 @@ function repoName(localRoot: string): string {
 
 export function StatusBar(props: StatusBarProps) {
   const { state, connected, onlyChanged, view } = props;
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!switcherOpen) return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (anchorRef.current !== null && !anchorRef.current.contains(event.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSwitcherOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [switcherOpen]);
+
+  const openWorkspace = async (
+    input: WorkspaceOpenInput,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const result = await props.onOpenWorkspace(input);
+    if (result.ok) setSwitcherOpen(false);
+    return result;
+  };
+
   const red = state.alerts.filter((alert) => alert.severity === 'red').length;
   const amber = state.alerts.filter((alert) => alert.severity === 'amber').length;
   const changed =
@@ -44,7 +81,27 @@ export function StatusBar(props: StatusBarProps) {
   return (
     <header className="statusbar">
       <span className="brand">Code SCADA</span>
-      <span className="repo">{repoName(state.localRoot)}</span>
+      <div className="workspace-anchor" ref={anchorRef}>
+        <button
+          type="button"
+          className={`repo-pill${switcherOpen ? ' open' : ''}`}
+          onClick={() => setSwitcherOpen((value) => !value)}
+          title="切换工作区（热切换，不会重启服务）"
+          aria-expanded={switcherOpen}
+        >
+          <span className="repo-name">{repoName(state.localRoot)}</span>
+          <span className="repo-sep">·</span>
+          <span className="repo-lang">{workspaceLanguage(state, props.workspace?.active ?? null)}</span>
+          <span className="repo-caret">▾</span>
+        </button>
+        {switcherOpen ? (
+          <WorkspaceQuickSwitch
+            bridge={props.bridge}
+            workspace={props.workspace}
+            onOpen={openWorkspace}
+          />
+        ) : null}
+      </div>
       <span className="git">{branch}</span>
       <span
         className={`heartbeat${connected ? '' : ' stale'}`}

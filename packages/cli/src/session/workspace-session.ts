@@ -7,10 +7,8 @@
  * 实现在别处：基线策略 → `baseline-sync`；扫描/投影/对比 → `snapshot-loader`；
  * 变更流水线 → `change-pipeline`；监听接线 → `watch-coordinator`；上报导出 → `report-client`。
  */
-
 import { SnapshotBuilder, diffSnapshots } from '@code-scada/core';
-import type { Alert, LayerProjection, PathMapping, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
-
+import type { Alert, LanguageAdapter, LayerProjection, PathMapping, PythonResolveOptions, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
 import { detectGit } from '../drivers/git/repo.js';
 import type { GitStatus } from '../drivers/git/repo.js';
 import { readRefsInfo } from '../drivers/git/refs-info.js';
@@ -20,7 +18,9 @@ import type { JournalEntry } from '../drivers/store/journal.js';
 import { scadaDirLivesInRepo, warnIfScadaNotIgnored } from '../drivers/store/scada-dir.js';
 import { loadConfig, loadPathMapping } from '../shared/config-load.js';
 import type { LoadedConfig } from '../shared/config-load.js';
+import type { LanguageId } from '../shared/language-detect.js';
 import type { Logger } from '../shared/log.js';
+import { loadPythonOptions } from '../shared/python-config.js';
 import { samplingFingerprint } from '../shared/sampling.js';
 import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
 import { initialBaseline, readGitToken, syncGitBaseline } from './baseline-sync.js';
@@ -29,47 +29,44 @@ import { applyChangesTo, refreshTarget, resetBaselineTarget } from './change-pip
 import type { ChangeTarget } from './change-pipeline.js';
 import { appendIntent, exportReportFor } from './report-client.js';
 import type { ExportedReport } from './report-client.js';
-import { analyzeSnapshot, computeDiffFor, detectAliasDiagnostics, scanWorkspace } from './snapshot-loader.js';
+import { analyzeSnapshot, computeDiffFor, detectAliasDiagnostics, detectPythonDiagnostics, scanWorkspace } from './snapshot-loader.js';
 import type { RefDiff } from './snapshot-loader.js';
 import type { BaselineInfo, SessionOptions, SessionState, StateListener } from './session-contracts.js';
 import { createWatchCoordinator } from './watch-coordinator.js';
 import type { WatchCoordinator } from './watch-coordinator.js';
-
 /** 兼容旧名字：v0.2 的调用方与测试都按 `RuntimeOptions` 传参。 */
 export type RuntimeOptions = SessionOptions;
 export type RuntimeState = SessionState;
 export type { BaselineInfo };
 export type GitRefsInfo = RefsInfo;
 export type { ExportedReport };
-
 export class WorkspaceRuntime {
   readonly root: string;
-
   private readonly logger: Logger;
   private readonly editorScheme: string;
   private readonly includeTestsOverride: boolean | null;
   private readonly configPath: string | null;
   private readonly scope: readonly string[];
   private readonly tsconfigPath: string | null;
-
+  private readonly languages: readonly LanguageId[];
+  private readonly adapterRegistry: readonly LanguageAdapter[] | undefined;
+  private python: PythonResolveOptions | null;
+  private readonly pythonPathList: readonly string[];
   private config!: LoadedConfig;
   private mapping: PathMapping | null = null;
   private sampling!: SamplingOptions;
   private fingerprint = '';
   private gitStatus!: GitStatus;
   private builder: SnapshotBuilder;
-
   private current!: Snapshot;
   private projection!: LayerProjection;
   private alerts: readonly Alert[] = [];
-
   private baselineSnapshot!: Snapshot;
   private baselineProjection!: LayerProjection;
   private baselineAlerts: readonly Alert[] = [];
   private baselineLabel!: RefLabel;
   private baselineSha: string | null = null;
   private baselineFingerprint = '';
-
   private delta!: StructuralDelta;
   private diagnostics: readonly string[] = [];
   private samplingStats: SamplingStats | null = null;
@@ -77,7 +74,6 @@ export class WorkspaceRuntime {
   private lastGitToken: string | null = null;
   private watcher: WatchCoordinator | null = null;
   private readonly listeners = new Set<StateListener>();
-
   private constructor(options: SessionOptions) {
     this.root = options.root;
     this.logger = options.logger;
@@ -86,44 +82,48 @@ export class WorkspaceRuntime {
     this.configPath = options.configPath ?? null;
     this.scope = options.scope ?? [];
     this.tsconfigPath = options.tsconfigPath ?? null;
+    this.languages = options.languages ?? ['ts'];
+    this.adapterRegistry = options.adapters;
+    this.python = options.pythonOptions ?? null;
+    this.pythonPathList = options.pythonPaths ?? [];
     this.builder = new SnapshotBuilder();
   }
-
   static create(options: SessionOptions): WorkspaceRuntime {
     const runtime = new WorkspaceRuntime(options);
     runtime.bootstrap();
     return runtime;
   }
-
   /* ---------------------------------------------------------------- */
   /* 初始化                                                            */
   /* ---------------------------------------------------------------- */
-
   private bootstrap(): void {
     this.gitStatus = detectGit(this.root);
     this.lastGitToken = readGitToken(this.root);
     this.loadConfiguration();
-
     this.rescanWorkspace();
     this.initBaseline();
     this.computeDelta();
     // 默认状态目录在用户缓存里（仓外）；只有真的落在仓库内才提 .gitignore。
     if (scadaDirLivesInRepo(this.root)) warnIfScadaNotIgnored(this.root, this.logger);
   }
-
   private loadConfiguration(): void {
     this.config = loadConfig(this.root, this.configPath);
     // 路径映射按"向上找 + 显式指定"加载；子树模式下它会带回 stripPrefix 做重基。
     this.mapping = loadPathMapping(this.root, this.tsconfigPath);
+    const pythonPaths = [...new Set([...this.pythonPathList, ...this.config.pythonSourceRoots])];
     this.sampling = {
       includeTests: this.includeTestsOverride ?? this.config.sampling.includeTests,
       exclude: this.config.sampling.exclude,
       // CLI 的 --scope 与配置的 sampling.include 取并集（CLI 是显式覆盖，优先保留）。
       include: [...new Set([...(this.config.sampling.include ?? []), ...this.scope])],
+      languages: this.languages,
+      ...(pythonPaths.length === 0 ? {} : { pythonPaths }),
     };
+    if (this.languages.includes('python')) {
+      this.python = loadPythonOptions(this.root, this.pythonPathList, this.config.pythonSourceRoots);
+    }
     this.fingerprint = samplingFingerprint(this.sampling);
   }
-
   private applyBaseline(baseline: GitBaseline): void {
     this.baselineSnapshot = baseline.snapshot;
     this.baselineLabel = baseline.label;
@@ -132,7 +132,6 @@ export class WorkspaceRuntime {
     this.baselineProjection = baseline.projection;
     this.baselineAlerts = baseline.alerts;
   }
-
   private initBaseline(): void {
     const baseline = initialBaseline({
       root: this.root,
@@ -140,12 +139,12 @@ export class WorkspaceRuntime {
       sampling: this.sampling,
       logger: this.logger,
       derive: (snapshot) => this.derive(snapshot),
+      adapters: this.adapterRegistry,
     });
     if (baseline !== null) {
       this.applyBaseline(baseline);
       return;
     }
-
     this.baselineSnapshot = this.current;
     this.baselineLabel = { kind: 'workspace' };
     this.baselineSha = null;
@@ -156,7 +155,6 @@ export class WorkspaceRuntime {
       this.logger.info('未检测到 Git 仓库：基线取启动时刻的快照（版本轴不可用，实时监听不受影响）');
     }
   }
-
   /** @returns 基线是否因 HEAD 变化而被切换。 */
   private syncGitHead(): boolean {
     const result = syncGitBaseline({
@@ -167,6 +165,7 @@ export class WorkspaceRuntime {
       sampling: this.sampling,
       logger: this.logger,
       derive: (snapshot) => this.derive(snapshot),
+      adapters: this.adapterRegistry,
     });
     this.lastGitToken = result.token;
     this.gitStatus = result.git;
@@ -174,7 +173,6 @@ export class WorkspaceRuntime {
     this.applyBaseline(result.baseline);
     return true;
   }
-
   /** 外部（Watcher 的 `.git` 事件）可以主动叫一次。 */
   checkGitHead(): RuntimeState {
     if (this.syncGitHead()) {
@@ -185,34 +183,38 @@ export class WorkspaceRuntime {
     }
     return this.state;
   }
-
   /** 全量重扫磁盘（配置/别名可能变，所以连同配置一起重载）。 */
   private rebuildFromDisk(): void {
     this.loadConfiguration();
     this.rescanWorkspace();
   }
-
   /** 全量重扫并接管 builder（增量更新要基于它）。 */
   private rescanWorkspace(): void {
-    const scan = scanWorkspace({ root: this.root, sampling: this.sampling, mapping: this.mapping });
+    const scan = scanWorkspace({
+      root: this.root,
+      sampling: this.sampling,
+      mapping: this.mapping,
+      adapters: this.adapterRegistry,
+      python: this.python,
+    });
     this.builder = scan.builder;
     this.samplingStats = scan.samplingStats;
     this.applySnapshot(scan.snapshot);
   }
-
   /** 用新快照替换当前态，并重算投影/告警。 */
   private applySnapshot(snapshot: Snapshot): void {
     this.current = snapshot;
     const derived = analyzeSnapshot(snapshot, this.config.resolved);
     this.projection = derived.projection;
     this.alerts = derived.alerts;
-    this.diagnostics = detectAliasDiagnostics({ snapshot, mapping: this.mapping, tsconfigExplicit: this.tsconfigPath !== null });
+    this.diagnostics = [
+      ...detectAliasDiagnostics({ snapshot, mapping: this.mapping, tsconfigExplicit: this.tsconfigPath !== null }),
+      ...detectPythonDiagnostics({ snapshot, languages: this.languages }),
+    ];
   }
-
   private derive(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
     return analyzeSnapshot(snapshot, this.config.resolved);
   }
-
   private computeDelta(): void {
     this.delta = diffSnapshots(this.baselineSnapshot, this.current, {
       base: this.baselineLabel,
@@ -223,7 +225,6 @@ export class WorkspaceRuntime {
       headProjection: this.projection,
     });
   }
-
   private changeTarget(): ChangeTarget {
     return {
       root: this.root,
@@ -250,19 +251,15 @@ export class WorkspaceRuntime {
       initBaseline: () => this.initBaseline(),
     };
   }
-
   applyChanges(changes: ReadonlyMap<string, string | null>): RuntimeState {
     return applyChangesTo(this.changeTarget(), changes);
   }
-
   refresh(): RuntimeState {
     return refreshTarget(this.changeTarget());
   }
-
   resetBaseline(): RuntimeState {
     return resetBaselineTarget(this.changeTarget());
   }
-
   startWatching(): void {
     if (this.watcher !== null) return;
     this.watcher = createWatchCoordinator({
@@ -282,12 +279,10 @@ export class WorkspaceRuntime {
     });
     this.watcher.start();
   }
-
   stopWatching(): void {
     this.watcher?.stop();
     this.watcher = null;
   }
-
   /** 收一条主观意图，把**当刻**的客观异变绑在一起落盘。 */
   reportIntent(input: unknown): JournalEntry {
     // 先对齐 HEAD：上报的 base 必须是"现在"的基线，不是启动时的。
@@ -297,15 +292,12 @@ export class WorkspaceRuntime {
     }
     return appendIntent({ root: this.root, raw: input, base: this.baselineLabel, delta: this.delta });
   }
-
   readJournal(): JournalEntry[] {
     return readJournalEntries(this.root);
   }
-
   gitRefs(): GitRefsInfo {
     return readRefsInfo(this.root);
   }
-
   computeDiff(options: {
     readonly baseRef: string;
     readonly headRef: string;
@@ -313,7 +305,6 @@ export class WorkspaceRuntime {
   }): RefDiff {
     return computeDiffFor(this, { ...options, logger: this.logger });
   }
-
   exportReport(options: {
     readonly format: 'md' | 'json';
     readonly scope: 'journal' | 'current';
@@ -326,6 +317,7 @@ export class WorkspaceRuntime {
         baselineLabel: this.baselineLabel,
         samplingStats: this.samplingStats,
         samplingInclude: this.sampling.include ?? [],
+        languages: this.sampling.languages,
         projection: this.projection,
         readJournal: () => this.readJournal(),
         computeDiff: (input) => this.computeDiff(input),
@@ -333,11 +325,9 @@ export class WorkspaceRuntime {
       options,
     );
   }
-
   /* ---------------------------------------------------------------- */
   /* 读状态                                                            */
   /* ---------------------------------------------------------------- */
-
   get state(): RuntimeState {
     return {
       localRoot: this.root,
@@ -355,10 +345,11 @@ export class WorkspaceRuntime {
       samplingStats: this.samplingStats,
     };
   }
-
   get git(): GitStatus {
     return this.gitStatus;
   }
+
+  get adapters(): readonly LanguageAdapter[] | undefined { return this.adapterRegistry; }
 
   get samplingOptions(): SamplingOptions {
     return this.sampling;

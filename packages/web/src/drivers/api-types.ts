@@ -8,6 +8,28 @@
 
 export type Signal = 'red' | 'added' | 'changed' | 'amber' | 'normal';
 
+/** 工作区项目类型：仅用于展示与后续适配器路由；当前扫描器按 sampling.languages 决定实际语言。 */
+export type ProjectType = 'auto' | 'ts' | 'python' | 'mixed';
+
+export interface ApiWorkspaceSpec {
+  readonly root: string;
+  readonly projectType: ProjectType;
+  readonly scope: readonly string[];
+  readonly configPath: string | null;
+  readonly tsconfigPath: string | null;
+  readonly includeTests: boolean | null;
+}
+
+export interface ApiRecentWorkspace extends ApiWorkspaceSpec {
+  readonly name: string;
+  readonly openedAt: string;
+}
+
+export interface ApiWorkspaceInfo {
+  readonly active: ApiWorkspaceSpec | null;
+  readonly recent: readonly ApiRecentWorkspace[];
+}
+
 /** 节点角色：层包裹块 / 子目录包裹块 / 文件。 */
 export type NodeKind = 'layer' | 'dir' | 'file';
 
@@ -32,6 +54,8 @@ export interface ApiEdge {
   readonly line: number;
   readonly targetKind: 'internal' | 'external';
   readonly confidence: 'certain' | 'maybe';
+  /** Python 函数/方法体内的延迟 import。 */
+  readonly deferred?: boolean;
 }
 
 export interface ApiSnapshot {
@@ -122,6 +146,8 @@ export interface ApiState {
     readonly exclude: readonly string[];
     /** 子树聚焦前缀（`--scope` / `sampling.include`）。 */
     readonly include?: readonly string[];
+    /** 实际采样语言。 */
+    readonly languages?: readonly ('ts' | 'python')[];
   };
   readonly snapshot: ApiSnapshot;
   readonly projection: ApiProjection;

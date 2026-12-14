@@ -9,7 +9,8 @@
  * `git show` 纯内存历史解析就得另写一套引擎。
  */
 
-import type { TopLevelDecl } from '../model/types.js';
+import type { PathMapping, PythonResolveOptions, TopLevelDecl } from '../model/types.js';
+import type { ResolveResult } from './resolve-module.js';
 
 /** 源码里出现的一条模块级引用（import 或 re-export），尚未解析成路径。 */
 export interface RawImport {
@@ -18,6 +19,8 @@ export interface RawImport {
   readonly typeOnly: boolean;
   /** 1-based。 */
   readonly line: number;
+  /** 仅 Python 函数/方法体内的延迟 import 为 true。 */
+  readonly deferred?: boolean;
 }
 
 /** 一个文件的解析产物。纯数据，可安全缓存。 */
@@ -27,10 +30,22 @@ export interface ParsedFileFacts {
   readonly imports: readonly RawImport[];
 }
 
+/** 解析一条原始 import 时可用的纯数据上下文（不含任何 I/O 句柄）。 */
+export interface ResolveContext {
+  readonly tsMapping?: PathMapping | null;
+  readonly python?: PythonResolveOptions | null;
+}
+
 export interface LanguageAdapter {
   /** 稳定标识，会进日志但不进快照（进快照就会让 M2 加语言时全量快照失效）。 */
   readonly id: string;
   /** 本适配器接管的文件后缀，小写，含点。 */
   readonly extensions: readonly string[];
   parseFile(path: string, text: string): ParsedFileFacts;
+  resolveImport(
+    raw: RawImport,
+    importer: string,
+    fileSet: ReadonlySet<string>,
+    context: ResolveContext,
+  ): ResolveResult;
 }

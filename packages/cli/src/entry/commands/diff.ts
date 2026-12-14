@@ -8,6 +8,7 @@
 import { aggregateEdgeChanges } from '@code-scada/core';
 
 import type { RefDiff } from '../../session/snapshot-loader.js';
+import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 import {
   edgeCrossSuffix,
@@ -16,7 +17,7 @@ import {
   renderTouchedLayersLine,
 } from '../../shared/render-meta.js';
 import type { RenderMeta } from '../../shared/render-meta.js';
-import { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { createRuntime } from '../../session/runtime-factory.js';
 
 export interface DiffOptions {
   readonly root: string;
@@ -31,6 +32,8 @@ export interface DiffOptions {
   readonly json: boolean;
   /** 附上合法跨层的标注（默认不标，避免噪声）。 */
   readonly verbose: boolean;
+  readonly lang: readonly LanguageId[] | null;
+  readonly pythonPaths: readonly string[];
   readonly logger: Logger;
 }
 
@@ -122,13 +125,15 @@ export function renderDiffText(result: RefDiff, meta: RenderMeta = {}): string {
 }
 
 export async function runDiff(options: DiffOptions): Promise<number> {
-  const runtime = WorkspaceRuntime.create({
+  const runtime = await createRuntime({
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
     scope: options.scope,
     tsconfigPath: options.tsconfigPath,
     logger: options.logger,
+    lang: options.lang,
+    pythonPaths: options.pythonPaths,
   });
 
   const result = runtime.computeDiff({
@@ -144,6 +149,7 @@ export async function runDiff(options: DiffOptions): Promise<number> {
         verbose: options.verbose,
         projection: runtime.state.projection,
         samplingInclude: runtime.state.sampling.include ?? [],
+        languages: runtime.state.sampling.languages,
         ...(runtime.state.samplingStats !== null
           ? { samplingStats: runtime.state.samplingStats }
           : {}),

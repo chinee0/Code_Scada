@@ -6,9 +6,10 @@
  * 把**形状**和**行为**分开，`workspace-session.ts` 才能只讲"怎么变"。
  */
 
-import type { Alert, LayerProjection, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
+import type { Alert, LayerProjection, LanguageAdapter, PythonResolveOptions, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
 
 import type { GitStatus } from '../drivers/git/repo.js';
+import type { LanguageId } from '../shared/language-detect.js';
 import type { Logger } from '../shared/log.js';
 import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
 
@@ -24,6 +25,13 @@ export interface SessionOptions {
   readonly tsconfigPath?: string | null;
   readonly logger: Logger;
   readonly editorScheme?: string;
+  /** 本次会话生效的语言；缺省 `['ts']`，保持旧同步调用兼容。 */
+  readonly languages?: readonly LanguageId[];
+  readonly adapters?: readonly LanguageAdapter[];
+  /** 工作区当前配置解析出的 Python 源码根。 */
+  readonly pythonOptions?: PythonResolveOptions | null;
+  /** 显式 `--python-path` 原值，供 Git 历史重新合并配置。 */
+  readonly pythonPaths?: readonly string[];
 }
 
 export interface BaselineInfo {

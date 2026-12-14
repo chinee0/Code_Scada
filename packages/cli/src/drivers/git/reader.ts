@@ -20,6 +20,10 @@ export interface CommitContent {
   readonly tsconfigText: string | null;
   /** 该版本的 scada.yaml 文本；没有则 null。 */
   readonly scadaText: string | null;
+  /** 该版本的 pyproject.toml 文本；没有则 null。 */
+  readonly pyprojectText: string | null;
+  /** 该版本的 pyrightconfig.json 文本；没有则 null。 */
+  readonly pyrightText: string | null;
   /** 读取失败（例如子模块指针）而被跳过的文件数。 */
   readonly skipped: number;
 }
@@ -76,6 +80,8 @@ export function readCommitContent(
     files,
     tsconfigText: readOptional('tsconfig.json'),
     scadaText: readOptional('scada.yaml'),
+    pyprojectText: readOptional('pyproject.toml'),
+    pyrightText: readOptional('pyrightconfig.json'),
     skipped,
   };
 }

@@ -139,4 +139,43 @@ describe('serializeSnapshot · 逐字节确定', () => {
     expect(text).not.toContain('generatedAt');
     expect(text).not.toContain('"layer"');
   });
+
+  it('deferred: true 经规范化与序列化往返保留', () => {
+    const edge: SnapshotEdge = {
+      from: 'src/a.py',
+      to: 'src/b.py',
+      type: 'imports',
+      typeOnly: false,
+      line: 3,
+      targetKind: 'internal',
+      confidence: 'certain',
+      deferred: true,
+    };
+    const canonical = canonicalizeSnapshot(snapshotOf([], [edge]));
+    expect(canonical.edges[0]?.deferred).toBe(true);
+
+    const parsed = JSON.parse(serializeSnapshot(snapshotOf([], [edge]))) as {
+      edges: { deferred?: boolean }[];
+    };
+    expect(parsed.edges[0]?.deferred).toBe(true);
+  });
+
+  it('deferred 未传或为 false 时序列化不出现该键（TS 快照零污染）', () => {
+    const base: SnapshotEdge = {
+      from: 'src/a.ts',
+      to: 'src/b.ts',
+      type: 'imports',
+      typeOnly: false,
+      line: 1,
+      targetKind: 'internal',
+      confidence: 'certain',
+    };
+    expect(JSON.stringify(canonicalizeSnapshot(snapshotOf([], [base])).edges)).not.toContain(
+      '"deferred"',
+    );
+    expect(serializeSnapshot(snapshotOf([], [base]))).not.toContain('"deferred"');
+    expect(serializeSnapshot(snapshotOf([], [{ ...base, deferred: false }]))).not.toContain(
+      '"deferred"',
+    );
+  });
 });

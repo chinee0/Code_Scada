@@ -85,6 +85,21 @@ describe('配置加载 · 文件读取', () => {
   it('--config 指定不存在的文件要明确报错，不能静默零配置', () => {
     expect(() => loadConfig(root, join(root, 'nope.yaml'))).toThrow(ConfigFileError);
   });
+
+  it('读取 sampling.languages 与 python.sourceRoots，非法语言报错', () => {
+    writeFileSync(
+      join(root, 'scada.yaml'),
+      ['sampling:', "  languages: ['ts', 'python']", 'python:', "  sourceRoots: ['src', 'backend']"].join(
+        '\n',
+      ),
+    );
+    const loaded = loadConfig(root);
+    expect(loaded.sampling.languages).toEqual(['ts', 'python']);
+    expect(loaded.pythonSourceRoots).toEqual(['src', 'backend']);
+
+    writeFileSync(join(root, 'scada.yaml'), 'sampling:\n  languages: [ruby]\n');
+    expect(() => loadConfig(root)).toThrow(ConfigFileError);
+  });
 });
 
 describe('配置加载 · tsconfig 别名', () => {

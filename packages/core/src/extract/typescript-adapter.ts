@@ -13,7 +13,14 @@
 import ts from 'typescript';
 
 import type { DeclKind, TopLevelDecl } from '../model/types.js';
-import type { LanguageAdapter, ParsedFileFacts, RawImport } from './language-adapter.js';
+import type {
+  LanguageAdapter,
+  ParsedFileFacts,
+  RawImport,
+  ResolveContext,
+} from './language-adapter.js';
+import { resolveModuleSpecifier } from './resolve-module.js';
+import type { ResolveResult } from './resolve-module.js';
 
 const EXTENSIONS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 
@@ -249,4 +256,12 @@ export const typescriptAdapter: LanguageAdapter = {
   id: 'typescript',
   extensions: EXTENSIONS,
   parseFile: parseTsFile,
+  resolveImport(
+    raw: RawImport,
+    importer: string,
+    fileSet: ReadonlySet<string>,
+    context: ResolveContext,
+  ): ResolveResult {
+    return resolveModuleSpecifier(raw.specifier, importer, fileSet, context.tsMapping ?? null);
+  },
 };

@@ -167,7 +167,9 @@ export function evaluateAlerts(input: AlertInput): Alert[] {
           edge.type === 'imports' &&
           edge.targetKind === 'internal' &&
           edge.confidence === 'certain' &&
-          !edge.typeOnly,
+          !edge.typeOnly &&
+          // 延迟 import 默认不构成运行时环；配置打开后才纳入。
+          (config.deferredCycles || edge.deferred !== true),
       )
       .map((edge) => ({ from: edge.from, to: edge.to, line: edge.line }));
 

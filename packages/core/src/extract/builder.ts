@@ -11,16 +11,20 @@
  */
 
 import { toPosixRelPath } from '../model/canonical.js';
-import { assembleSnapshot } from './assemble.js';
+import { assembleSnapshot, selectAdapter } from './assemble.js';
 import type { LanguageAdapter, ParsedFileFacts } from './language-adapter.js';
 import { typescriptAdapter } from './typescript-adapter.js';
-import type { PathMapping, Snapshot } from '../model/types.js';
+import type { PathMapping, PythonResolveOptions, Snapshot } from '../model/types.js';
 
 export interface SnapshotOptions {
   /** 取样根（相对仓库，POSIX）。默认空串 = 仓库根。 */
   readonly root?: string;
   readonly mapping?: PathMapping | null;
+  /** 旧单适配器入口；与 `adapters` 同时给时以 `adapters` 为准。 */
   readonly adapter?: LanguageAdapter;
+  /** 多语言注册表；缺省 `[typescriptAdapter]`。 */
+  readonly adapters?: readonly LanguageAdapter[];
+  readonly python?: PythonResolveOptions | null;
 }
 
 export interface UpdateResult {
@@ -38,6 +42,13 @@ interface CacheEntry {
   readonly facts: ParsedFileFacts;
 }
 
+/** 兼容旧单适配器：`adapters` 非空优先，其次 `adapter`，最后单 TS。 */
+function adaptersFor(options: SnapshotOptions): readonly LanguageAdapter[] {
+  if (options.adapters !== undefined && options.adapters.length > 0) return options.adapters;
+  if (options.adapter !== undefined) return [options.adapter];
+  return [typescriptAdapter];
+}
+
 /**
  * 增量构建器。
  *
@@ -52,13 +63,15 @@ interface CacheEntry {
 export class SnapshotBuilder {
   private readonly root: string;
   private readonly mapping: PathMapping | null;
-  private readonly adapter: LanguageAdapter;
+  private readonly adapters: readonly LanguageAdapter[];
+  private readonly python: PythonResolveOptions | null;
   private readonly cache = new Map<string, CacheEntry>();
 
   constructor(options: SnapshotOptions = {}) {
     this.root = options.root ?? '';
     this.mapping = options.mapping ?? null;
-    this.adapter = options.adapter ?? typescriptAdapter;
+    this.adapters = adaptersFor(options);
+    this.python = options.python ?? null;
   }
 
   /** 当前已缓存的文件数。 */
@@ -82,7 +95,10 @@ export class SnapshotBuilder {
         skipped += 1;
         continue;
       }
-      this.cache.set(path, { text, facts: this.adapter.parseFile(path, text) });
+      this.cache.set(path, {
+        text,
+        facts: selectAdapter(path, this.adapters).parseFile(path, text),
+      });
       reparsed.push(path);
     }
 
@@ -93,7 +109,10 @@ export class SnapshotBuilder {
     for (const [path, entry] of this.cache) facts.set(path, entry.facts);
 
     return {
-      snapshot: assembleSnapshot(this.root, facts, this.mapping),
+      snapshot: assembleSnapshot(this.root, facts, this.mapping, {
+        adapters: this.adapters,
+        python: this.python,
+      }),
       reparsed,
       removed,
       skipped,
@@ -104,7 +123,10 @@ export class SnapshotBuilder {
   snapshot(): Snapshot {
     const facts = new Map<string, ParsedFileFacts>();
     for (const [path, entry] of this.cache) facts.set(path, entry.facts);
-    return assembleSnapshot(this.root, facts, this.mapping);
+    return assembleSnapshot(this.root, facts, this.mapping, {
+      adapters: this.adapters,
+      python: this.python,
+    });
   }
 }
 
@@ -118,11 +140,14 @@ export function buildSnapshot(
   files: ReadonlyMap<string, string>,
   options: SnapshotOptions = {},
 ): Snapshot {
-  const adapter = options.adapter ?? typescriptAdapter;
+  const adapters = adaptersFor(options);
   const facts = new Map<string, ParsedFileFacts>();
   for (const [rawPath, text] of files) {
     const path = toPosixRelPath(rawPath);
-    facts.set(path, adapter.parseFile(path, text));
+    facts.set(path, selectAdapter(path, adapters).parseFile(path, text));
   }
-  return assembleSnapshot(options.root ?? '', facts, options.mapping ?? null);
+  return assembleSnapshot(options.root ?? '', facts, options.mapping ?? null, {
+    adapters,
+    python: options.python ?? null,
+  });
 }

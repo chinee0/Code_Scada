@@ -36,6 +36,7 @@ export type {
   LocSurge,
   PathMapping,
   ProjectedLayer,
+  PythonResolveOptions,
   RefLabel,
   ResolvedConfig,
   ScadaConfigInput,
@@ -71,11 +72,16 @@ export type {
   LanguageAdapter,
   ParsedFileFacts,
   RawImport,
+  ResolveContext,
 } from './extract/language-adapter.js';
 export { parseTsFile, typescriptAdapter } from './extract/typescript-adapter.js';
+export { createPythonAdapter, parsePythonTree } from './extract/python-adapter.js';
+export type { PyParseTreeFn, PySyntaxNode, PySyntaxTree } from './extract/python-adapter.js';
+export { PYTHON_EXTENSIONS, resolvePythonImport } from './extract/resolve-python.js';
 export { resolveModuleSpecifier } from './extract/resolve-module.js';
 export type { ResolveResult } from './extract/resolve-module.js';
 export { assembleSnapshot } from './extract/assemble.js';
+export type { AssembleOptions } from './extract/assemble.js';
 export { SnapshotBuilder, buildSnapshot } from './extract/builder.js';
 export type { SnapshotOptions, UpdateResult } from './extract/builder.js';
 

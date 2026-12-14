@@ -1,11 +1,11 @@
 /**
  * `HostBridge` —— 前端对宿主环境的**全部**依赖面。
  *
- * 红线（SPEC §1.5）：前端严禁出现 `window.require` / `ipcRenderer` /
- * `process.versions.electron`。所有本地路径跳转都必须经过这里，
- * 于是 M2 的 Electron 薄壳只需要换一个实现，`cli(server) + web` 原样复用。
+ * 红线（SPEC §1.5）：前端不直接调用任何桌面运行时接口，只读宿主注入的通用对象
+ * `globalThis.__CODE_SCADA_HOST__`。所有本地路径选择与编辑器跳转都经过这里，
+ * 于是桌面薄壳只需要提供这组能力，`cli(server) + web` 原样复用。
  *
- * 本文件是**纯函数**：不读 `window`、不发请求，方便单测直接断言字符串。
+ * 本文件不做 HTTP：只做能力适配，方便单测直接断言参数。
  */
 
 export type EditorScheme = 'vscode' | 'cursor' | 'idea';
@@ -19,7 +19,20 @@ export interface EditorTarget {
   readonly line: number;
 }
 
+/** 宿主（桌面壳）可选注入的原生能力；没有它时自动退化为浏览器实现。 */
+export interface NativeHostCapabilities {
+  readonly pickDirectory?: () => Promise<string | null>;
+  readonly openInEditor?: (target: {
+    readonly scheme: string;
+    readonly localRoot: string;
+    readonly relPath: string;
+    readonly line: number;
+  }) => void | Promise<void>;
+}
+
 export interface HostBridge {
+  readonly canPickDirectory: boolean;
+  pickDirectory(): Promise<string | null>;
   openInEditor(relPath: string, line: number): void;
   getLocalRoot(): Promise<string>;
 }
@@ -54,15 +67,19 @@ export function buildEditorUri(target: EditorTarget): string {
   return `${target.scheme}://file${encodeURI(absolute)}:${line}`;
 }
 
+type BridgeTarget = Pick<EditorTarget, 'localRoot'> & { readonly scheme?: string };
+
 /**
- * 浏览器版实现：没有宿主能力，只能把 URI 交给操作系统。
- * Electron 版会换成 `shell.openExternal(uri)`，其余代码不变。
+ * 浏览器版实现：没有原生宿主能力，只能把 URI 交给操作系统。
+ * 目录选择明确返回 null，UI 据此置灰按钮而不是弹一个假对话框。
  */
-export function createBrowserHostBridge(
-  target: Pick<EditorTarget, 'localRoot'> & { readonly scheme?: string },
-): HostBridge {
+export function createBrowserHostBridge(target: BridgeTarget): HostBridge {
   const scheme = target.scheme ?? 'vscode';
   return {
+    canPickDirectory: false,
+    async pickDirectory(): Promise<string | null> {
+      return null;
+    },
     openInEditor(relPath: string, line: number): void {
       const uri = buildEditorUri({ scheme, localRoot: target.localRoot, relPath, line });
       if (typeof window !== 'undefined') window.location.href = uri;
@@ -71,4 +88,51 @@ export function createBrowserHostBridge(
       return target.localRoot;
     },
   };
+}
+
+function createNativeHostBridge(
+  target: BridgeTarget,
+  capabilities: NativeHostCapabilities,
+): HostBridge {
+  const scheme = target.scheme ?? 'vscode';
+  const fallback = createBrowserHostBridge(target);
+  return {
+    canPickDirectory: typeof capabilities.pickDirectory === 'function',
+    async pickDirectory(): Promise<string | null> {
+      if (typeof capabilities.pickDirectory !== 'function') return null;
+      return capabilities.pickDirectory();
+    },
+    openInEditor(relPath: string, line: number): void {
+      if (typeof capabilities.openInEditor !== 'function') {
+        fallback.openInEditor(relPath, line);
+        return;
+      }
+      try {
+        const result = capabilities.openInEditor({
+          scheme,
+          localRoot: target.localRoot,
+          relPath,
+          line,
+        });
+        void Promise.resolve(result).catch(() => undefined);
+      } catch {
+        fallback.openInEditor(relPath, line);
+      }
+    },
+    async getLocalRoot(): Promise<string> {
+      return target.localRoot;
+    },
+  };
+}
+
+/**
+ * 解析当前宿主桥：优先用宿主注入的原生能力，没有就退化为浏览器实现。
+ * 注入对象是通用契约，不含任何桌面运行时专有 API。
+ */
+export function resolveHostBridge(target: BridgeTarget): HostBridge {
+  const capabilities = (
+    globalThis as typeof globalThis & { __CODE_SCADA_HOST__?: NativeHostCapabilities }
+  ).__CODE_SCADA_HOST__;
+  if (capabilities === undefined || capabilities === null) return createBrowserHostBridge(target);
+  return createNativeHostBridge(target, capabilities);
 }

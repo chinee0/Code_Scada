@@ -18,8 +18,10 @@ import {
 } from '@code-scada/core';
 import type {
   Alert,
+  LanguageAdapter,
   LayerProjection,
   PathMapping,
+  PythonResolveOptions,
   RefLabel,
   ResolvedConfig,
   Snapshot,
@@ -29,6 +31,8 @@ import type {
 import { readCachedSnapshot, writeCachedSnapshot } from '../drivers/store/snapshot-cache.js';
 import { GitAccessError, resolveRef } from '../drivers/git/repo.js';
 import { parseTsconfigText } from '../shared/config-load.js';
+import { pythonOptionsFromCommit } from '../shared/python-config.js';
+import type { LanguageId } from '../shared/language-detect.js';
 import type { Logger } from '../shared/log.js';
 import { collectWorkspaceFilesWithStats, samplingFingerprint } from '../shared/sampling.js';
 import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
@@ -65,6 +69,10 @@ export function loadSnapshotForRef(
   ref: string,
   sampling: SamplingOptions,
   logger: Logger,
+  options: {
+    readonly adapters?: readonly LanguageAdapter[] | undefined;
+    readonly pythonPaths?: readonly string[] | undefined;
+  } = {},
 ): RefSnapshot {
   const sha = resolveRef(root, ref);
   if (sha === null) {
@@ -78,9 +86,19 @@ export function loadSnapshotForRef(
   }
 
   const content = readCommitContent(root, ref, sampling);
-  // 用**该版本**的 tsconfig，而不是当前工作区的（用户 Step 2 契约 #3）。
+  // 用**该版本**的 tsconfig / Python 配置，而不是当前工作区的（用户 Step 2 契约 #3）。
   const mapping = content.tsconfigText === null ? null : parseTsconfigText(content.tsconfigText);
-  const snapshot = buildSnapshot(content.files, { mapping });
+  const pythonPaths = [...new Set([...(sampling.pythonPaths ?? []), ...(options.pythonPaths ?? [])])];
+  const python = pythonOptionsFromCommit(
+    { pyprojectText: content.pyprojectText, pyrightText: content.pyrightText },
+    [...content.files.keys()],
+    pythonPaths,
+  );
+  const snapshot = buildSnapshot(content.files, {
+    mapping,
+    ...(options.adapters === undefined ? {} : { adapters: options.adapters }),
+    python,
+  });
   writeCachedSnapshot(root, sha, snapshot, fingerprint);
 
   if (content.skipped > 0) {
@@ -98,6 +116,7 @@ export interface DiffRuntime {
   readonly root: string;
   readonly samplingOptions: SamplingOptions;
   readonly state: SessionState;
+  readonly adapters?: readonly LanguageAdapter[] | undefined;
   deriveFor(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] };
 }
 
@@ -134,7 +153,9 @@ export interface RefDiffOptions {
 export function computeRefDiff(options: RefDiffOptions): RefDiff {  const { runtime, baseRef, headRef, logger } = options;
   const sampling = runtime.samplingOptions;
 
-  const base = loadSnapshotForRef(runtime.root, baseRef, sampling, logger);
+  const base = loadSnapshotForRef(runtime.root, baseRef, sampling, logger, {
+    adapters: runtime.adapters,
+  });
   const baseDerived = runtime.deriveFor(base.snapshot);
   const baseSide: RefSide = {
     ref: baseRef,
@@ -166,7 +187,9 @@ export function computeRefDiff(options: RefDiffOptions): RefDiff {  const { runt
     };
   }
 
-  const head = loadSnapshotForRef(runtime.root, headRef, sampling, logger);
+  const head = loadSnapshotForRef(runtime.root, headRef, sampling, logger, {
+    adapters: runtime.adapters,
+  });
   const headDerived = runtime.deriveFor(head.snapshot);
   const headSide: RefSide = {
     ref: headRef,
@@ -228,6 +251,8 @@ export interface WorkspaceScanInput {
   readonly root: string;
   readonly sampling: SamplingOptions;
   readonly mapping: PathMapping | null;
+  readonly adapters?: readonly LanguageAdapter[] | undefined;
+  readonly python?: PythonResolveOptions | null;
 }
 
 export interface WorkspaceScan {
@@ -241,7 +266,11 @@ export interface WorkspaceScan {
 /** 全量扫描工作区，产出快照、可继续做增量的 builder，以及采样统计。 */
 export function scanWorkspace(input: WorkspaceScanInput): WorkspaceScan {
   const scanned = collectWorkspaceFilesWithStats(input.root, input.sampling);
-  const builder = new SnapshotBuilder({ mapping: input.mapping });
+  const builder = new SnapshotBuilder({
+    mapping: input.mapping,
+    ...(input.adapters === undefined ? {} : { adapters: input.adapters }),
+    ...(input.python === undefined ? {} : { python: input.python }),
+  });
   builder.update(scanned.files);
   return { builder, snapshot: builder.snapshot(), samplingStats: scanned.stats };
 }
@@ -281,5 +310,38 @@ export function detectAliasDiagnostics(input: {
     : '建议把 --root 指向项目根，或使用 --tsconfig';
   return [
     `未加载到 tsconfig 的 paths，检测到 ${aliasLike} 条 @/... 导入被按外部包处理（可能是路径别名；${hint}）`,
+  ];
+}
+
+/**
+ * Python 源码根提示：仓库里明明有 `backend/foo/__init__.py`，但 `import foo.bar`
+ * 被算成 external。多数情况是源码根没配（不是真的第三方包）。
+ */
+export function detectPythonDiagnostics(input: {
+  readonly snapshot: Snapshot;
+  readonly languages?: readonly LanguageId[];
+}): readonly string[] {
+  if (!(input.languages ?? ['ts']).includes('python')) return [];
+  const packages = new Set<string>();
+  for (const edge of input.snapshot.edges) {
+    if (!edge.from.endsWith('.py') && !edge.from.endsWith('.pyi')) continue;
+    if (edge.targetKind !== 'external') continue;
+    if (edge.to.startsWith('.')) continue;
+    const top = edge.to.split('.')[0];
+    if (top === undefined || top === '') continue;
+    const found = input.snapshot.files.some((file) => {
+      if (file.path.startsWith(`${top}/`)) return false;
+      return (
+        file.path.includes(`/${top}/`) ||
+        file.path.endsWith(`/${top}.py`) ||
+        file.path.endsWith(`/${top}.pyi`)
+      );
+    });
+    if (found) packages.add(top);
+  }
+  if (packages.size === 0) return [];
+  const names = [...packages].sort().join(', ');
+  return [
+    `检测到 Python 顶层包 ${names} 被按外部依赖处理，但仓内存在同名源码；建议加 --python-path <源码根> 或在 scada.yaml 配置 python.sourceRoots`,
   ];
 }

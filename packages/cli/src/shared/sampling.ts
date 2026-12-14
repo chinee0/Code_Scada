@@ -17,7 +17,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, sep } from 'node:path';
 
-/** 会被解析的后缀。与 `@code-scada/core` 的 TS 适配器保持一致。 */
+import type { LanguageId } from './language-detect.js';
+
+/** 会被解析的 TS/JS 后缀。与 `@code-scada/core` 的 TS 适配器保持一致。 */
 export const SOURCE_EXTENSIONS: readonly string[] = [
   '.ts',
   '.tsx',
@@ -28,6 +30,8 @@ export const SOURCE_EXTENSIONS: readonly string[] = [
   '.mjs',
   '.cjs',
 ];
+
+export const PYTHON_SOURCE_EXTENSIONS: readonly string[] = ['.py', '.pyi'];
 
 /** 默认跳过的目录名（任意层级）。 */
 export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
@@ -42,10 +46,20 @@ export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
   '.turbo',
   '.cache',
   '.idea',
+  '__pycache__',
+  '.venv',
+  'venv',
+  '.mypy_cache',
+  '.pytest_cache',
+  '.ruff_cache',
+  '.tox',
+  '.eggs',
+  'site-packages',
 ];
 
 const TEST_DIRS: readonly string[] = ['__tests__', '__mocks__', '__fixtures__'];
 const TEST_FILE_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+const PYTHON_TEST_FILE_RE = /(^|\/)(test_[^/]+\.pyi?|[^/]+_test\.pyi?|conftest\.py)$/;
 
 /**
  * 第三方构建产物：压缩/打包后的库会被当成"业务层文件"混进图里
@@ -65,6 +79,10 @@ export interface SamplingOptions {
    * 这样 tsconfig 的 `paths` 仍然按仓根解析（别名不丢），但只有目标子树进图。
    */
   readonly include?: readonly string[];
+  /** 本次采样的语言；缺省等价 `['ts']`，保持旧调用方与指纹兼容。 */
+  readonly languages?: readonly LanguageId[];
+  /** 仅用于历史缓存隔离的 Python 源码根；工作区解析由 pythonOptions 负责。 */
+  readonly pythonPaths?: readonly string[];
 }
 
 export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude: [], include: [] };
@@ -78,7 +96,11 @@ export const DEFAULT_SAMPLING: SamplingOptions = { includeTests: false, exclude:
 export function samplingFingerprint(options: SamplingOptions): string {
   // include 必须进指纹：同一 commit、不同子树 = 两张不同的图，共用缓存就是静默串味。
   const key = `${options.includeTests ? '1' : '0'}|${[...(options.exclude ?? [])].sort().join(',')}|${[...(options.include ?? [])].sort().join(',')}`;
-  return createHash('sha1').update(key, 'utf8').digest('hex').slice(0, 8);
+  const languages = [...new Set(options.languages ?? ['ts'])].sort();
+  const lang = languages.length === 1 && languages[0] === 'ts' ? '' : `|lang=${languages.join(',')}`;
+  const pythonPaths = [...new Set(options.pythonPaths ?? [])].sort();
+  const py = pythonPaths.length === 0 ? '' : `|py=${pythonPaths.join(',')}`;
+  return createHash('sha1').update(`${key}${lang}${py}`, 'utf8').digest('hex').slice(0, 8);
 }
 
 export const DEFAULT_SAMPLING_FINGERPRINT = samplingFingerprint(DEFAULT_SAMPLING);
@@ -87,13 +109,18 @@ export function toPosix(value: string): string {
   return value.split(sep).join('/').replace(/\\/g, '/');
 }
 
-export function isSourceFile(relPath: string): boolean {
+export function isSourceFile(relPath: string, languages: readonly LanguageId[] = ['ts']): boolean {
   if (VENDOR_BUNDLE_RE.test(relPath)) return false;
-  return SOURCE_EXTENSIONS.some((ext) => relPath.toLowerCase().endsWith(ext));
+  const lower = relPath.toLowerCase();
+  return languages.some((language) =>
+    language === 'python'
+      ? PYTHON_SOURCE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+      : SOURCE_EXTENSIONS.some((ext) => lower.endsWith(ext)),
+  );
 }
 
 export function isTestFile(relPath: string): boolean {
-  return TEST_FILE_RE.test(relPath);
+  return TEST_FILE_RE.test(relPath) || PYTHON_TEST_FILE_RE.test(relPath);
 }
 
 export function isInTestDir(relPath: string): boolean {
@@ -134,7 +161,7 @@ export function matchesInclude(relPath: string, include: readonly string[] | und
 /** 单个路径是否应进入快照。纯函数，Git 路径与工作区路径共用一套判定。 */
 export function shouldSample(relPath: string, options: SamplingOptions = DEFAULT_SAMPLING): boolean {
   if (relPath === '') return false;
-  if (!isSourceFile(relPath)) return false;
+  if (!isSourceFile(relPath, options.languages)) return false;
   if (!matchesInclude(relPath, options.include)) return false;
   if (isExcludedPath(relPath, options.exclude)) return false;
   if (!options.includeTests && (isTestFile(relPath) || isInTestDir(relPath))) return false;
@@ -154,6 +181,24 @@ export interface SamplingStats {
   readonly excludedByRule: number;
   /** 因 `--scope` / `sampling.include` 剪枝跳过的目录前缀（升序去重，不递归进入）。 */
   readonly prunedDirs: readonly string[];
+}
+
+/**
+ * 这个目录还可能包含 include 目标吗？不可能就直接剪枝，别在大仓里白扫几万目录。
+ * 采样扫描与语言探测共用同一套目录语义，避免两份实现漂移。
+ */
+export function mayContainIncluded(
+  relativeDir: string,
+  include: readonly string[] | undefined,
+): boolean {
+  if (relativeDir === '' || include === undefined || include.length === 0) return true;
+  const prefixes = include.map(normalizeIncludePrefix).filter((entry) => entry !== '');
+  return prefixes.some(
+    (prefix) =>
+      prefix === relativeDir ||
+      prefix.startsWith(`${relativeDir}/`) ||
+      relativeDir.startsWith(`${prefix}/`),
+  );
 }
 
 /**
@@ -180,21 +225,9 @@ export function collectWorkspaceFilesWithStats(
   options: SamplingOptions = DEFAULT_SAMPLING,
 ): { readonly files: Map<string, string>; readonly stats: SamplingStats } {
   const files = new Map<string, string>();
-  const prefixes = (options.include ?? []).map(normalizeIncludePrefix).filter((entry) => entry !== '');
   const pruned = new Set<string>();
   let excludedTests = 0;
   let excludedByRule = 0;
-
-  /** 这个目录还可能包含 include 目标吗？不可能就直接剪枝，别在大仓里白扫几万目录。 */
-  const mayContainIncluded = (relativeDir: string): boolean => {
-    if (relativeDir === '' || prefixes.length === 0) return true;
-    return prefixes.some(
-      (prefix) =>
-        prefix === relativeDir ||
-        prefix.startsWith(`${relativeDir}/`) ||
-        relativeDir.startsWith(`${prefix}/`),
-    );
-  };
 
   const walk = (absoluteDir: string, relativeDir: string): void => {
     let entries;
@@ -208,7 +241,7 @@ export function collectWorkspaceFilesWithStats(
       if (entry.isDirectory()) {
         if (DEFAULT_EXCLUDED_DIRS.includes(entry.name)) continue;
         if (options.exclude.includes(entry.name)) continue;
-        if (!mayContainIncluded(relative)) {
+        if (!mayContainIncluded(relative, options.include)) {
           pruned.add(relative);
           continue;
         }
@@ -216,7 +249,7 @@ export function collectWorkspaceFilesWithStats(
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!isSourceFile(relative)) continue; // 非源码（md/json）不算"被排除"，本来就不是采样对象
+      if (!isSourceFile(relative, options.languages)) continue; // 非源码（md/json）不算"被排除"，本来就不是采样对象
 
       if (!matchesInclude(relative, options.include)) {
         excludedByRule += 1;

@@ -17,6 +17,10 @@ describe('@code-scada/web · 骨架', () => {
   it('HostBridge 可被宿主无关地实现', () => {
     const calls: Array<[string, number]> = [];
     const bridge: HostBridge = {
+      canPickDirectory: false,
+      async pickDirectory() {
+        return null;
+      },
       openInEditor(relPath, line) {
         calls.push([relPath, line]);
       },

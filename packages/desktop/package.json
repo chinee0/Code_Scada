@@ -1,0 +1,19 @@
+{
+  "name": "@code-scada/desktop",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Code SCADA 极薄桌面壳：内嵌本地服务 + 原生目录选择与编辑器跳转",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').copyFileSync('src/preload.cjs','dist/preload.cjs')\"",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "start": "electron dist/main.js"
+  },
+  "dependencies": {
+    "@code-scada/cli": "workspace:*"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}

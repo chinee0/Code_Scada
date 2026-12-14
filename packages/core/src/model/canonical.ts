@@ -106,10 +106,10 @@ function compareDecls(a: TopLevelDecl, b: TopLevelDecl): number {
 }
 
 /**
- * 边的排序键：`(from, to, type, typeOnly, line)`。
+ * 边的排序键：`(from, to, type, typeOnly, line, deferred)`。
  *
  * 注意 `typeOnly` 参与**排序**但不参与**身份**（见 `diff.ts`）：`false` 排在 `true` 前，
- * 因为 `Number(false) < Number(true)`。
+ * 因为 `Number(false) < Number(true)`。`deferred` 同理：普通边排在延迟边前。
  */
 function compareEdges(a: SnapshotEdge, b: SnapshotEdge): number {
   return (
@@ -117,7 +117,8 @@ function compareEdges(a: SnapshotEdge, b: SnapshotEdge): number {
     compareStrings(a.to, b.to) ||
     compareStrings(a.type, b.type) ||
     Number(a.typeOnly) - Number(b.typeOnly) ||
-    a.line - b.line
+    a.line - b.line ||
+    Number(a.deferred === true) - Number(b.deferred === true)
   );
 }
 
@@ -165,6 +166,7 @@ export function canonicalizeSnapshot(snapshot: Snapshot): Snapshot {
     line: edge.line,
     targetKind: edge.targetKind,
     confidence: edge.confidence,
+    ...(edge.deferred === true ? { deferred: true } : {}),
   }));
   edges.sort(compareEdges);
 
@@ -206,6 +208,7 @@ export function serializeSnapshot(snapshot: Snapshot): string {
       line: edge.line,
       targetKind: edge.targetKind,
       confidence: edge.confidence,
+      ...(edge.deferred === true ? { deferred: true } : {}),
     })),
   };
   return `${JSON.stringify(plain, null, 2)}\n`;

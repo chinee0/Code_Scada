@@ -10,11 +10,13 @@ import { compareStrings } from '@code-scada/core';
 import type { AggregatedEdgeRef, LayerProjection, StructuralDelta } from '@code-scada/core';
 
 import type { SamplingStats } from './sampling.js';
+import type { LanguageId } from './language-detect.js';
 
 export interface RenderMeta {
   readonly verbose?: boolean;
   readonly samplingStats?: SamplingStats;
   readonly samplingInclude?: readonly string[];
+  readonly languages?: readonly LanguageId[] | undefined;
   readonly projection?: LayerProjection | null;
   readonly baseProjection?: LayerProjection | null;
 }
@@ -40,9 +42,13 @@ export function edgeCrossSuffix(ref: AggregatedEdgeRef, verbose: boolean): strin
 export function renderSamplingLine(meta: RenderMeta): string | null {
   const stats = meta.samplingStats;
   const include = meta.samplingInclude ?? [];
-  if (stats === undefined && include.length === 0) return null;
+  const languages = meta.languages ?? [];
+  if (stats === undefined && include.length === 0 && languages.length === 0) return null;
 
   const parts: string[] = [];
+  if (languages.length > 0) {
+    parts.push(`语言 ${languages.includes('ts') && languages.includes('python') ? 'ts+python' : languages[0] === 'python' ? 'python' : 'ts'}`);
+  }
   if (stats !== undefined) parts.push(`${stats.sampled} 文件`);
   if (include.length > 0) parts.push(`scope: ${include.join(', ')}`);
   if (stats !== undefined) {

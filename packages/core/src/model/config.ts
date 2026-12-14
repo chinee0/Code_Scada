@@ -47,6 +47,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
       allowed: null,
       forbidden: [],
       noCycles: true,
+      deferredCycles: false,
       fileKinds: [],
       typeOnlyCrossLayer: false,
       unlayered: 'notice',
@@ -165,6 +166,10 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
   if (typeof noCycles !== 'boolean') {
     throw new ConfigError('rules.noCycles 必须是布尔值');
   }
+  const deferredCycles = rules.deferredCycles ?? false;
+  if (typeof deferredCycles !== 'boolean') {
+    throw new ConfigError('rules.deferredCycles 必须是布尔值');
+  }
 
   const steady = input.steadyState ?? {};
   const largeFileLoc = steady.largeFileLoc ?? 400;
@@ -197,6 +202,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
     allowed,
     forbidden,
     noCycles,
+    deferredCycles,
     fileKinds,
     typeOnlyCrossLayer,
     unlayered,

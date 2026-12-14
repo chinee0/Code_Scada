@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
+import { WorkspaceManager } from '../../session/workspace-manager.js';
 import { WorkspaceRuntime } from '../../session/workspace-session.js';
 import { silentLogger } from '../../shared/log.js';
 import { startServer } from './server.js';
@@ -215,5 +216,105 @@ describe('WebSocket 推送', () => {
     expect(delta.files.added).toEqual(['src/b.ts']);
 
     socket.close();
+  });
+});
+
+describe('空态启动与工作区热切换', () => {
+  let manager: WorkspaceManager | null = null;
+  let stateDir = '';
+  let previousStateDir: string | undefined;
+
+  beforeEach(async () => {
+    // 顶层 beforeEach 已经起了一个"有仓"服务；本组要的是真正的空态，先关掉它。
+    if (handle !== null) await handle.close();
+    handle = null;
+
+    stateDir = mkdtempSync(join(tmpdir(), 'scada-server-state-'));
+    previousStateDir = process.env['CODE_SCADA_STATE_DIR'];
+    process.env['CODE_SCADA_STATE_DIR'] = stateDir;
+
+    manager = WorkspaceManager.create({ logger: silentLogger });
+    handle = await startServer({ manager, port: 0, logger: silentLogger });
+  });
+
+  afterEach(async () => {
+    if (handle !== null) await handle.close();
+    handle = null;
+    manager?.close();
+    manager = null;
+    if (previousStateDir === undefined) delete process.env['CODE_SCADA_STATE_DIR'];
+    else process.env['CODE_SCADA_STATE_DIR'] = previousStateDir;
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  it('空态 GET /api/state 返回 { empty: true }，workspace 的 active 为 null', async () => {
+    const state = await getJson(`${handle?.url ?? ''}/api/state`);
+    expect(state).toEqual({ empty: true });
+
+    const workspace = await getJson(`${handle?.url ?? ''}/api/workspace`);
+    expect(workspace['active']).toBeNull();
+    expect(workspace['recent']).toEqual([]);
+
+    const refs = await getJson(`${handle?.url ?? ''}/api/git/refs`);
+    expect(refs['reason']).toBe('尚未打开工作区');
+  });
+
+  it('POST /api/workspace/open 后状态变为该仓快照，WS 收到 state 推送', async () => {
+    const wsUrl = `${handle?.url ?? ''}`.replace('http', 'ws');
+    const socket = new WebSocket(`${wsUrl}/ws`);
+
+    const first = await new Promise<Record<string, unknown>>((resolvePromise, reject) => {
+      socket.once('message', (data) => {
+        try {
+          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      socket.once('error', reject);
+    });
+    expect(first['type']).toBe('empty');
+
+    const pushedPromise = new Promise<Record<string, unknown>>((resolvePromise, reject) => {
+      socket.once('message', (data) => {
+        try {
+          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      socket.once('error', reject);
+    });
+
+    const response = await fetch(`${handle?.url ?? ''}/api/workspace/open`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ root, projectType: 'ts' }),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect((body['active'] as { root: string }).root).toBe(root);
+    expect((body['recent'] as unknown[]).length).toBe(1);
+    expect((body['state'] as { localRoot: string }).localRoot).toBe(root);
+
+    const state = await getJson(`${handle?.url ?? ''}/api/state`);
+    expect(state['localRoot']).toBe(root);
+    expect((state['snapshot'] as { files: unknown[] }).files).toHaveLength(1);
+
+    const pushed = await pushedPromise;
+    expect(pushed['type']).toBe('state');
+    expect((pushed['state'] as { localRoot: string }).localRoot).toBe(root);
+
+    socket.close();
+  });
+
+  it('POST /api/workspace/open 传非法目录返回 400', async () => {
+    const response = await fetch(`${handle?.url ?? ''}/api/workspace/open`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ root: join(root, 'missing-dir'), projectType: 'auto' }),
+    });
+    expect(response.status).toBe(400);
+    expect(String(((await response.json()) as Record<string, unknown>)['error'])).toContain('不存在');
   });
 });

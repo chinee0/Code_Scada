@@ -29,6 +29,12 @@ describe('参数解析', () => {
     expect(parsed.flags['json']).toBe(true);
     expect(parsed.positional).toEqual(['HEAD']);
   });
+
+  it('--python-path 可重复并支持逗号', () => {
+    expect(parseArgs(['dev', '--python-path', 'backend', '--python-path=src,lib']).flags['python-path']).toBe(
+      'backend,src,lib',
+    );
+  });
 });
 
 async function captureStdout(run: () => Promise<number>): Promise<{ code: number; text: string }> {
@@ -64,6 +70,11 @@ describe('退出码语义（零门禁）', () => {
 
   it('没有子命令返回 2', async () => {
     const { code } = await captureStdout(() => main([], quietLogger));
+    expect(code).toBe(2);
+  });
+
+  it('--lang 非法值返回 2', async () => {
+    const { code } = await captureStdout(() => main(['dev', '--lang', 'ruby'], quietLogger));
     expect(code).toBe(2);
   });
 

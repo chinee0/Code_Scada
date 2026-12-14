@@ -8,18 +8,20 @@
 import { useCallback, useMemo } from 'react';
 
 import type { ApiState } from '../drivers/api-types';
-import { createBrowserHostBridge } from '../drivers/host-bridge';
+import { resolveHostBridge } from '../drivers/host-bridge';
 import { buildAllFilesGraph } from '../graph/build-all';
 import { buildLayerGraph } from '../graph/build-l1';
 import { buildFileGraph } from '../graph/build-l2';
 import { EMPTY_GRAPH } from '../graph/model';
 import { useNavigation } from '../session/useNavigation';
 import { useScadaSession } from '../session/useScadaSession';
+import type { WorkspaceOpenInput } from '../session/useScadaSession';
 import { useVersionCompare } from '../session/useVersionCompare';
 import { Canvas } from './Canvas';
 import { DetailPanel } from './DetailPanel';
 import { JournalDrawer, VersionAxis } from './Drawers';
 import { StatusBar } from './StatusBar';
+import { WorkspaceWelcome } from './WorkspaceSwitcher';
 
 export function App() {
   const session = useScadaSession();
@@ -62,22 +64,48 @@ export function App() {
 
   const bridge = useMemo(
     () =>
-      createBrowserHostBridge({
+      resolveHostBridge({
         localRoot: session.state?.localRoot ?? '',
         scheme: session.state?.editorScheme ?? 'vscode',
       }),
     [session.state?.localRoot, session.state?.editorScheme],
   );
 
-  if (session.state === null) {
+  const handleOpenWorkspace = async (
+    input: WorkspaceOpenInput,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const result = await session.openWorkspace(input);
+    if (result.ok) {
+      compareHook.clear();
+      nav.resetToL1();
+    }
+    return result;
+  };
+
+  if (!session.ready) {
     return (
       <div className="app">
-        <div className="empty">
-          {session.error === null
-            ? '正在连接本地服务…'
-            : `连接失败：${session.error}（请确认 code-scada dev 正在运行）`}
-        </div>
+        <div className="empty">正在连接本地服务…</div>
       </div>
+    );
+  }
+
+  if (session.state === null) {
+    if (session.error !== null) {
+      return (
+        <div className="app">
+          <div className="empty">
+            {`连接失败：${session.error}（请确认 code-scada dev 正在运行）`}
+          </div>
+        </div>
+      );
+    }
+    return (
+      <WorkspaceWelcome
+        bridge={bridge}
+        workspace={session.workspace}
+        onOpen={handleOpenWorkspace}
+      />
     );
   }
 
@@ -106,6 +134,9 @@ export function App() {
     <div className="app">
       <StatusBar
         state={session.state}
+        workspace={session.workspace}
+        bridge={bridge}
+        onOpenWorkspace={handleOpenWorkspace}
         connected={session.connected}
         level={nav.level}
         onlyChanged={nav.onlyChanged}

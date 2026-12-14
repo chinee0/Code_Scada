@@ -28,6 +28,9 @@ layers:
   web-graph: ['packages/web/src/graph/']
   web-drivers: ['packages/web/src/drivers/']
 
+  # ---- packages/desktop：极薄壳，只允许触达 CLI 公共入口 ----
+  desktop: ['packages/desktop/src/']
+
 
 rules:
   # 白名单：只有列出的方向放行；没列出的一律红灯。同层依赖永远放行，不必列。
@@ -46,6 +49,8 @@ rules:
     - { from: web-ui, to: [web-session, web-graph, web-drivers] }
     - { from: web-session, to: [web-graph, web-drivers] }
     - { from: web-graph, to: [web-drivers] }
+    # desktop：只走 CLI 公共入口，不碰任何内部层
+    - { from: desktop, to: [cli-entry] }
 
   # 显式禁区：把"为什么不行"写在配置里，而不是留在 wiki。
   forbidden:
@@ -84,6 +89,38 @@ rules:
     - { from: web-drivers, to: [web-graph, web-session, web-ui], reason: 'drivers 零上游' }
     - { from: web-graph, to: [web-session, web-ui], reason: 'graph 不得依赖 session/ui' }
     - { from: web-session, to: [web-ui], reason: 'session 不得依赖 ui' }
+
+    # desktop 只准走 CLI 公共入口；反向直连任何内部层都红灯。
+    - {
+        from: desktop,
+        to:
+          [
+            core-port,
+            core-extract,
+            core-analyze,
+            core-delta,
+            core-model,
+            web-ui,
+            web-session,
+            web-graph,
+            web-drivers,
+            cli-session,
+            cli-drivers,
+            cli-shared,
+          ],
+        reason: 'desktop 只能依赖 cli 公共入口，不得穿透内部层',
+      }
+    # 反向也不行：其他包一律不得依赖 desktop。
+    - { from: core-port, to: [desktop], reason: 'core 不得依赖 desktop' }
+    - { from: core-model, to: [desktop], reason: 'core 不得依赖 desktop' }
+    - { from: cli-entry, to: [desktop], reason: 'cli 不得依赖 desktop' }
+    - { from: cli-session, to: [desktop], reason: 'cli 不得依赖 desktop' }
+    - { from: cli-drivers, to: [desktop], reason: 'cli 不得依赖 desktop' }
+    - { from: cli-shared, to: [desktop], reason: 'cli 不得依赖 desktop' }
+    - { from: web-ui, to: [desktop], reason: 'web 不得依赖 desktop' }
+    - { from: web-session, to: [desktop], reason: 'web 不得依赖 desktop' }
+    - { from: web-graph, to: [desktop], reason: 'web 不得依赖 desktop' }
+    - { from: web-drivers, to: [desktop], reason: 'web 不得依赖 desktop' }
 
   noCycles: true
 

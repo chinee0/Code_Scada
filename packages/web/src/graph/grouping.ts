@@ -41,7 +41,7 @@ export function addedFiles(state: ApiState): Set<string> {
   return new Set<string>(state.delta.files.added);
 }
 
-export const ENTRY_RE = /(^|\/)(index\.[cm]?[jt]sx?|main\.[cm]?[jt]sx?|App\.tsx|app\.tsx)$/;
+export const ENTRY_RE = /(^|\/)(index\.[cm]?[jt]sx?|main\.[cm]?[jt]sx?|App\.tsx|app\.tsx|__init__\.py|__main__\.py|main\.py)$/;
 
 export function fileAlertCounts(state: ApiState): {
   readonly red: ReadonlyMap<string, number>;

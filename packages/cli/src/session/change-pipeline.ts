@@ -64,7 +64,12 @@ export function applyChangesTo(
   for (const [rawPath, text] of changes) {
     const rel = relativize(target, rawPath);
     if (rel === null) continue;
-    if (rel === 'scada.yaml' || rel === 'tsconfig.json') {
+    if (
+      rel === 'scada.yaml' ||
+      rel === 'tsconfig.json' ||
+      rel === 'pyproject.toml' ||
+      rel === 'pyrightconfig.json'
+    ) {
       needsFullRefresh = true;
       continue;
     }

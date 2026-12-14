@@ -100,6 +100,7 @@ describe('resolveConfig · 其他校验', () => {
     expect(config.forbidden).toEqual([]);
     expect(config.fileKinds).toEqual([]);
     expect(config.noCycles).toBe(true);
+    expect(config.deferredCycles).toBe(false);
     expect(config.steadyState).toEqual({ enabled: true, largeFileLoc: 400, largeFileLocByLayer: {} });
   });
 
@@ -123,6 +124,17 @@ describe('resolveConfig · 其他校验', () => {
 
   it('largeFileLoc 必须是正数', () => {
     expect(() => resolveConfig({ steadyState: { largeFileLoc: 0 } })).toThrow(ConfigError);
+  });
+});
+
+describe('配置 · rules.deferredCycles', () => {
+  it('缺省 false，显式 true 生效', () => {
+    expect(resolveConfig(null).deferredCycles).toBe(false);
+    expect(resolveConfig({ rules: { deferredCycles: true } }).deferredCycles).toBe(true);
+  });
+
+  it('非布尔值抛 ConfigError', () => {
+    expect(() => resolveConfig({ rules: { deferredCycles: 'yes' as never } })).toThrow(ConfigError);
   });
 });
 

@@ -29,6 +29,8 @@ rules:
 
   # 环：只看文件级运行时 imports（type-only 不算）与层间循环。
   noCycles: true
+  # Python 函数/方法体内的延迟 import 默认不参与环；true 时纳入。
+  deferredCycles: false
 
   # 文件顶层声明职责。判据是 topLevelDecls，不重读源码。
   #
@@ -62,3 +64,9 @@ sampling:
   # 子树聚焦：非空时只采样这些前缀。大仓推荐配合 CLI 使用：
   #   code-scada dev --root <项目根> --scope src/features/flow2
   include: []
+  # 采样语言：ts / python。缺省按 --lang、项目类型、仓库标记自动探测。
+  # languages: ['ts', 'python']
+
+# Python 源码根（相对采样根）。对应 CLI 的 --python-path，可重复。
+# python:
+#   sourceRoots: ['src', 'backend']

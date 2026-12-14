@@ -17,6 +17,8 @@ export type { CliBindings } from './shared/version.js';
 /* ---- 入口 ---- */
 export { main } from './entry/cli.js';
 export type { ParsedArgs } from './entry/cli.js';
+export { startServer } from './entry/http/server.js';
+export type { ServerHandle, ServerOptions } from './entry/http/server.js';
 
 /* ---- 会话 ---- */
 export { WorkspaceRuntime } from './session/workspace-session.js';
@@ -27,6 +29,12 @@ export type {
   RuntimeOptions,
   RuntimeState,
 } from './session/workspace-session.js';
+export { WorkspaceManager, WorkspaceSwitchError } from './session/workspace-manager.js';
+export type {
+  ProjectType,
+  RecentWorkspace,
+  WorkspaceSpec,
+} from './session/workspace-manager.js';
 
 /* ---- 会话产出的数据结构（消费方需要它来读 journal） ---- */
 export type { JournalEntry } from './session/report-client.js';

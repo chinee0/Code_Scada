@@ -9,7 +9,8 @@ import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { renderJournalReport } from '../../session/report-client.js';
-import { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { createRuntime } from '../../session/runtime-factory.js';
+import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 
 export interface ExportOptions {
@@ -27,6 +28,8 @@ export interface ExportOptions {
   readonly baseRef: string | null;
   /** 附上合法跨层标注与更详细的列表。 */
   readonly verbose: boolean;
+  readonly lang: readonly LanguageId[] | null;
+  readonly pythonPaths: readonly string[];
   readonly logger: Logger;
 }
 
@@ -51,13 +54,15 @@ export async function runExport(options: ExportOptions): Promise<number> {
     return 0;
   }
 
-  const runtime = WorkspaceRuntime.create({
+  const runtime = await createRuntime({
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
     scope: options.scope,
     tsconfigPath: options.tsconfigPath,
     logger: options.logger,
+    lang: options.lang,
+    pythonPaths: options.pythonPaths,
   });
   const report = runtime.exportReport({
     format: options.format,

@@ -21,5 +21,8 @@
   },
   "dependencies": {
     "typescript": "~5.9.3"
+  },
+  "devDependencies": {
+    "@vscode/tree-sitter-wasm": "0.3.1"
   }
 }

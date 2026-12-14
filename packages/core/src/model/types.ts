@@ -55,6 +55,8 @@ export interface SnapshotEdge {
   readonly line: number;
   readonly targetKind: TargetKind;
   readonly confidence: Confidence;
+  /** 仅 Python 函数/方法体内的延迟 import 为 true；省略表示常规模块顶层导入。 */
+  readonly deferred?: boolean;
 }
 
 /**
@@ -234,6 +236,7 @@ export interface ScadaConfigInput {
       readonly reason?: string;
     }[];
     readonly noCycles?: boolean;
+    readonly deferredCycles?: boolean;
     readonly fileKinds?: readonly {
       readonly pattern: string;
       readonly allow?: readonly DeclKind[];
@@ -260,6 +263,7 @@ export interface ResolvedConfig {
     readonly reason: string | null;
   }[];
   readonly noCycles: boolean;
+  readonly deferredCycles: boolean;
   readonly fileKinds: readonly {
     readonly pattern: string;
     readonly allow: readonly DeclKind[] | null;
@@ -290,5 +294,13 @@ export interface PathMapping {
    * `paths` 展开出的目标以 tsconfig 目录为基准，需要先剥掉这段前缀才能落进采样根的坐标系。
    * 不以它开头的目标属于采样根之外的仓库文件——直接算外部，别误报 maybe。
    */
+  readonly stripPrefix?: string;
+}
+
+/** Python 导入根解析参数（纯数据；core 不读盘）。 */
+export interface PythonResolveOptions {
+  /** 相对采样根的 Python 导入根前缀列表（如 `['src', '']`），按顺序探测。 */
+  readonly sourceRoots: readonly string[];
+  /** `--root` 位于大仓子目录时，相对外部导入根的前缀剥离（与 TS `stripPrefix` 对称）。 */
   readonly stripPrefix?: string;
 }

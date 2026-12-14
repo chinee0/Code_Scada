@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-348%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-405%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -18,7 +18,7 @@
 
 <img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 层间态势总览" width="100%" />
 
-<sub><em>Code SCADA 正在监视自身三包十三层的单向架构（<code>71 个文件</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
+<sub><em>Code SCADA 正在监视自身四包十四层的单向架构（<code>85 个文件</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
 
 </div>
 
@@ -43,7 +43,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 
 ## 三条硬红线
 
-1. **零 LLM 内核** —— 内核不调用任何大模型接口。所有依赖边与顶层声明来自原生 `typescript` Compiler API（`ts.createSourceFile`），所有人话摘要由确定性结构事件模板生成；同一份代码两次扫描**逐字节相同**（不含时间戳、快照不掺杂投影层、全 POSIX `/` 路径、固定升序）。
+1. **零 LLM 内核** —— 内核不调用任何大模型接口。TypeScript 事实来自原生 `typescript` Compiler API（`ts.createSourceFile`），Python 事实来自按需懒加载的 Tree-sitter WASM AST（`@vscode/tree-sitter-wasm`）——不启动 CPython 进程、不依赖 Python 版本（兼容定制修改版 CPython），纯 TS 仓库零 WASM 开销。所有人话摘要由确定性结构事件模板生成；同一份代码两次扫描**逐字节相同**（不含时间戳、快照不掺杂投影层、全 POSIX `/` 路径、固定升序）。
 2. **零门禁（只亮灯，不拦人）** —— 架构规则仅用于在屏幕上点亮红灯/琥珀提示与高亮边。架构告警**永远不会**产生非零退出码，也不会打断 `dev`、构建或 CI。
 3. **绝不触碰 Git 工作区 · 对目标仓库零写入** —— 读历史版本走严格的只读子命令白名单（`git ls-tree` + `git show`），纯内存解析并缓存至用户级状态目录。严禁 `git checkout`、`git stash`、`git worktree`，也不会在被扫描仓库内写入 `.scada/`。
 
@@ -61,6 +61,8 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 - **双通道对照台（客观结构异变 vs. 主观意图）**：外部 Agent 或脚本通过 CLI / HTTP / MCP 上报 `{ feature, measures, notes?, actor? }`，服务端在收到请求的同一时刻抓取当前客观 `StructuralDelta`，绑定存入用户级状态目录的 `journal.jsonl`。
 - **双时间尺度观测**：`fs.watch` + WebSocket 实时追踪未提交改动；同时可在**版本轴**内直接对比任意 Git commit / tag / branch，把历史结构异变直接渲染到主画布，并支持一键导出 Markdown / JSON 报告。
 - **零配置开箱即用 + 可选 `scada.yaml`**：没有配置文件时自动按目录推导分层，并开启内置稳态观测（运行时循环依赖与大文件阈值）；放入 `scada.yaml` 后即可开启自定义分层、跨层白名单/禁区与 `fileKinds` 职责检查。
+- **Python 3 静态 AST（WASM 懒加载）**：通过 `--lang python` / `--lang ts,python`（或 `scada.yaml` 的 `sampling.languages`）启用。Python 文件完全在进程内由按需加载的 Tree-sitter WASM 解析，纯 TS 仓库永不加载 WASM 二进制。支持可重复 `--python-path <dir>`、从 `pyproject.toml`（`[tool.pyright]`、`[tool.setuptools.packages.find]`、`[tool.pytest.ini_options]`）与 `pyrightconfig.json`（`extraPaths` 及 `executionEnvironments[].extraPaths`）自动发现源码根，识别常规 `src/` 布局与 PEP 420 命名空间包。`if TYPE_CHECKING:` 内导入判定为 `typeOnly`；函数/类方法体内的导入标记 `deferred: true`——仍会触发跨层红灯，但默认不进入 `noCycles`，仅当 `rules.deferredCycles: true` 时才参与环检测。Python 源码根失配会输出可操作诊断；Git 历史对比使用该 commit 自身的 `pyproject.toml` / `pyrightconfig.json` 解析 Python 边，并以 `--python-path` / `python.sourceRoots` 隔离历史缓存指纹。
+- **极薄 Electron 桌面端（`packages/desktop`，<150 行）**：`pnpm desktop` 打开原生窗口，欢迎页提供系统文件夹选择器、项目类型（`Auto / TS / Python / Mixed`）、Scope 与最近项目，并复用同一套本地服务与 Web 大屏。顶栏胶囊可在不重启服务的情况下热切换工作区。`packages/web` 保持零 Electron 耦合：桌面壳只注入通用 `window.__CODE_SCADA_HOST__` 能力桥。
 
 ---
 
@@ -74,7 +76,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 
 ### 仓库全景双层嵌套图（`层 > 子目录 > 文件`）
 
-Code SCADA 自扫本仓库全部 3 个包、13 个架构层、71 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
+Code SCADA 自扫本仓库全部 4 个包、14 个架构层、85 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
 
 <img src="./docs/assets/panorama-all.png" alt="Code SCADA 仓库全景架构图" width="100%" />
 
@@ -93,6 +95,7 @@ flowchart LR
 
   subgraph Core["packages/core (纯函数 DSP 内核 · 零 I/O · 零 LLM)"]
     ADP["TsAdapter<br/>ts.createSourceFile"]
+    PY["PythonAdapter<br/>Tree-sitter WASM (懒加载)"]
     CAN["Canonicalizer<br/>POSIX + 固定排序"]
     SNAP["Snapshot<br/>files[] + edges[]"]
     PROJ["LayerProjector<br/>path 到 layer"]
@@ -113,9 +116,16 @@ flowchart LR
     HB["HostBridge<br/>vscode:// URI"]
   end
 
+  subgraph Desktop["packages/desktop (<150 行 Electron 薄壳)"]
+    SHELL["WorkspaceManager + HostBridge<br/>原生选目录 / 编辑器跳转"]
+  end
+
   SRC --> WCH --> ADP
   GIT --> GRD --> ADP
+  SRC --> WCH --> PY
+  GIT --> GRD --> PY
   ADP --> CAN --> SNAP
+  PY --> CAN
   SNAP --> PROJ
   SNAP --> DIFF
   PROJ --> DIFF
@@ -131,6 +141,9 @@ flowchart LR
   ALRT --> SRV
   SRV -->|"HTTP + WS"| UI
   UI -->|"openInEditor"| HB
+  SHELL -->|"启动内嵌服务"| SRV
+  SHELL -->|"载入大屏"| UI
+  HB -.->|"原生能力"| SHELL
 ```
 
 ---
@@ -153,20 +166,38 @@ node packages/cli/dist/bin.js dev --root .
 
 # 3) 或在大仓中开启子树聚焦（--root 保住仓根 tsconfig 别名，--scope 限定采样子树）
 node packages/cli/dist/bin.js dev --root /path/to/monorepo --scope src/features/your-feature
+
+# 4) 或启动 Electron 桌面端（欢迎选仓 / 最近项目 / 热切换）
+pnpm desktop
+pnpm desktop -- --root /path/to/your-repo
 ```
 
 浏览器打开 **[http://127.0.0.1:6205](http://127.0.0.1:6205)**，修改并保存任意源码文件即可看到大屏与计数器实时刷新。
+
+> **桌面端提示**：若终端继承了 `ELECTRON_RUN_AS_NODE=1`，请先执行 `Remove-Item Env:ELECTRON_RUN_AS_NODE`（Windows），否则 Electron 会以 Node 模式启动而不是 GUI。
+
+### Python 快速开始
+
+```bash
+# 显式选择语言（auto | ts | python | ts,python）
+node packages/cli/dist/bin.js dev --root /path/to/python-repo --lang python
+
+# 混合仓 + 自定义 Python 源码根
+node packages/cli/dist/bin.js dev --root /path/to/mixed-repo --lang ts,python --python-path backend
+```
+
+`dev` / `diff` / `export` / `report` 均支持 `--lang` 与 `--python-path`。不传 `--lang` 时，优先读取 `scada.yaml` 的 `sampling.languages`，再按仓库标记与源码扩展名自动探测。
 
 ---
 
 ## CLI 命令
 
 ```bash
-code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
-code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>]
-code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--scope <dir>]
-code-scada mcp    [--root <dir>]
+code-scada dev    [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada diff   <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
+code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada mcp    [--root <dir>] [--lang ...] [--python-path <dir>]...
 ```
 
 - **`dev`**：启动目录监听、本地 HTTP/WS 服务（默认端口 `6205`）与静态前端托管；传 `--mcp` 时只跑 MCP stdio，不起 HTTP。
@@ -175,7 +206,8 @@ code-scada mcp    [--root <dir>]
 - **`export`**：导出 Journal 历史记录，或加 `--current` 导出当刻异变（支持配合 `--base <ref>` 指定基线与 `md` / `json` 格式）。依赖默认按 `(from, to)` 聚合为 `[value]` / `[type]` / `[value+type]` 并省去合法跨层噪声，传 `--verbose` 可恢复跨层明细，报告头部附带采样边界与触及层分布。
 - **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。
 - **大仓用法（`--scope` / `--tsconfig`）**：将 `--root` 指向项目根（保住 `tsconfig` 的 `paths`），再配合 `--scope <dir>`（可重复或逗号分隔）将采样限定到目标子树；如需指定特定配置文件可传 `--tsconfig <path>`（都不传时从 `--root` 向上查找并在 `.git` 处停止）。
-- **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数或 `--root` 错误、`1` 内部异常。
+- **语言参数（`--lang` / `--python-path`）**：`--lang auto|ts|python|ts,python` 覆盖自动语言探测；`--python-path <dir>` 可重复或逗号分隔，用于追加相对 `--root` 的 Python 导入根，并参与 Git 快照缓存指纹隔离。
+- **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数 / `--root` / `--lang` 错误、`1` 内部异常。
 
 ---
 
@@ -203,6 +235,8 @@ rules:
 
   # 检查文件级运行时循环依赖（排除 type-only）与层间循环
   noCycles: true
+  # 是否把 Python 函数/方法体内的延迟导入纳入环检测（默认 false）
+  deferredCycles: false
 
   # 基于快照 topLevelDecls 检查文件职责，不重读源码
   # 注意：`const fn = () => {}` 按初始化表达式归为 function
@@ -225,13 +259,18 @@ sampling:
   includeTests: false     # 默认排除 *.test.* / *.spec.* / __tests__/ / *.min.js / *.bundle.js
   exclude: ['scripts']
   include: []             # 可选子树聚焦前缀（会与命令行 --scope 参数合并）
+  languages: ['ts', 'python']  # 可选：ts | python；不写则按 --lang / 自动探测
+
+python:
+  sourceRoots: ['src', 'backend']  # 可选 Python 导入根（等价于 --python-path）
 ```
 
 ### 保守判定口径（宁漏勿误）
 
 - 仅对解析确定性为 `confidence: "certain"` 的内部依赖判定跨层告警；解析不到的路径只画虚线、不亮红灯。
-- `node_modules` / `node:*` 外部依赖不参与跨层判定。
-- 纯类型引用（`import type { A }`、`import { type A }`、`export type { A } from`）默认不触发跨层红灯与循环依赖告警。
+- `node_modules` / `node:*` / Python 标准库与第三方包等外部依赖不参与跨层判定。
+- 纯类型引用（`import type { A }`、`import { type A }`、`export type { A } from`、Python `if TYPE_CHECKING:`）默认不触发跨层红灯与循环依赖告警。
+- Python 函数/方法体内的导入为 `deferred: true`：**会**触发跨层红灯，但默认不参与环检测；仅当 `rules.deferredCycles: true` 时纳入。
 - 哨兵层 `_unlayered` 与 `_root` 永不参与 `layerCycle` 层间环判定，确保大型混仓在只配置部分业务层时不因出圈依赖产生假红灯。
 
 ---
@@ -285,7 +324,9 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot` 与 `editorScheme` |
+| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot` 与 `editorScheme`；尚未选仓时返回 `{ "empty": true }` |
+| `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表（欢迎态 `active: null`） |
+| `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, includeTests? }`，返回 `{ active, recent, state }` |
 | `GET` | `/api/git/refs` | 分支 / tag / 最近 30 条 commit / 解析后的 GitHub HTTPS 地址（非 GitHub 为 `null`） |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
 | `GET` | `/api/journal` | 查询 `journal.jsonl` 中的历史意图与异变记录 |
@@ -299,16 +340,18 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 
 ## 仓库结构与自检
 
-本项目三个包均采用严格**四层单向架构**，并通过仓库根目录的 [scada.yaml](./scada.yaml) 自我看守：
+本项目在 `core` / `cli` / `web` 三个包内采用严格**四层单向架构**，加上极薄桌面端共 **14 个架构层**，并通过仓库根目录的 [scada.yaml](./scada.yaml) 自我看守：
 
 ```text
 packages/
-├── core/   # 纯函数 DSP 内核（零常驻 I/O、零 LLM、零退出码）
+├── core/     # 纯函数 DSP 内核（零常驻 I/O、零 LLM、零退出码）
 │   └── src/ { index.ts, model/, extract/, analyze/, delta/ }
-├── cli/    # 本地运行时宿主（Watcher、HTTP/WS、纯内存 GitReader、Store、MCP）
+├── cli/      # 本地运行时宿主（Watcher、HTTP/WS、纯内存 GitReader、Store、MCP）
 │   └── src/ { bin.ts, index.ts, entry/, session/, drivers/, shared/ }
-└── web/    # ISA-101 大屏（React + Cytoscape + ELK Worker，经 HostBridge 解耦）
-    └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
+├── web/      # ISA-101 大屏（React + Cytoscape + ELK Worker，经 HostBridge 解耦）
+│   └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
+└── desktop/  # <150 行 Electron 薄壳（仅 WorkspaceManager + HostBridge）
+    └── src/ { main.ts, preload.cjs, desktop-helpers.ts }
 ```
 
 运行态产物默认存放在用户级缓存目录（Windows `%LOCALAPPDATA%/code-scada/<仓库名>-<hash>/`、macOS/Linux `~/.cache/code-scada/<仓库名>-<hash>/`，支持 `CODE_SCADA_STATE_DIR` 覆盖），**不在目标仓库生成 `.scada/`，无需改动 `.gitignore`**：
@@ -321,8 +364,9 @@ packages/
 ## 路线图与边界
 
 ### 当前进展与规划
-- **M1（已完成）**：TypeScript AST（`imports` + `export ... from` 重导出 + 顶层声明）、ISA-101 L1/L2/L3/全景界面（指针中心滚轮缩放、中键平移与分组可点击告警）、ELK `round-segments` 避障走线、大仓 `--scope` 子树剪枝与向上 `tsconfig.json` 重基/别名诊断、`(from, to)` 聚合高信噪比报告（含采样边界与触及层分布）、按层 `largeFileLocByLayer`、`fs.watch` + WS 实时推送、零工作区写入运行态缓存与纯内存 Git 历史对比、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
-- **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取；Python `LanguageAdapter`；基于 `HostBridge` 的 `<150` 行 Electron 薄桌面壳。
+- **v0.6（当前）**：TypeScript AST + Python 3.12 静态 AST（按需加载 Tree-sitter WASM）；`--lang` / `--python-path`；`pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` 源码根发现；`TYPE_CHECKING` 与延迟导入语义；Python 感知的 Git 历史对比与缓存指纹隔离；<150 行 Electron 桌面端（欢迎选仓、最近项目、顶栏工作区热切换）。
+- **M1（已完成）**：ISA-101 L1/L2/L3/全景界面、ELK 走线、子树 scope、tsconfig 重基/别名诊断、聚合边报告、按层大文件阈值、`fs.watch` + WebSocket 遥测、零工作区写入缓存、纯内存 Git 历史对比、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
+- **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取。
 
 ### 明确不做
 - CI 阻断门禁或基于架构告警的非零退出码
@@ -335,9 +379,11 @@ packages/
 
 ```bash
 pnpm install
-pnpm build       # 构建 core / web (Vite + 清理校验) / cli，并拷贝静态资源进 cli/dist/web
-pnpm typecheck   # 对三个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（30 文件 / 348 用例通过）
+pnpm build       # 构建 core / web (Vite + 清理校验) / cli / desktop，并拷贝静态资源进 cli/dist/web
+pnpm typecheck   # 对四个包及全部 *.test.ts / *.test.tsx 执行类型检查
+pnpm test        # 运行 Vitest 全量单测（38 文件 / 405 用例通过）
+pnpm desktop     # 启动 Electron 桌面端
+pnpm desktop:dev # 先构建全部包，再启动桌面端
 ```
 
 ---

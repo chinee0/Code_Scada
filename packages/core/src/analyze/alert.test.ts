@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildSnapshot, evaluateAlerts, projectLayers, resolveConfig } from '../index.js';
-import type { Alert, ScadaConfigInput } from '../index.js';
+import {
+  SCHEMA_VERSION,
+  buildSnapshot,
+  evaluateAlerts,
+  projectLayers,
+  resolveConfig,
+} from '../index.js';
+import type { Alert, ScadaConfigInput, Snapshot, SnapshotEdge } from '../index.js';
 
 /** 用真实解析链路造快照，避免手搓 Snapshot 把适配器的坑绕过去。 */
 function evaluate(
@@ -9,6 +15,23 @@ function evaluate(
   configInput?: ScadaConfigInput,
 ): readonly Alert[] {
   const snapshot = buildSnapshot(new Map(Object.entries(files)));
+  const config = resolveConfig(configInput ?? null);
+  const projection = projectLayers(snapshot, config);
+  return evaluateAlerts({ snapshot, projection, config });
+}
+
+/** 直接构造边（P0 尚无 Python 适配器时，用它精确控制 deferred 标记）。 */
+function evaluateEdges(
+  paths: readonly string[],
+  edges: readonly SnapshotEdge[],
+  configInput?: ScadaConfigInput,
+): readonly Alert[] {
+  const snapshot: Snapshot = {
+    schemaVersion: SCHEMA_VERSION,
+    root: '',
+    files: paths.map((path) => ({ path, loc: 1, topLevelDecls: [] })),
+    edges,
+  };
   const config = resolveConfig(configInput ?? null);
   const projection = projectLayers(snapshot, config);
   return evaluateAlerts({ snapshot, projection, config });
@@ -205,6 +228,70 @@ describe('AlertEngine · 环检测', () => {
       { rules: { noCycles: false }, ...QUIET },
     );
     expect(alerts).toEqual([]);
+  });
+});
+
+describe('AlertEngine · deferred 语义', () => {
+  it('deferred: true 仍触发跨层禁区红灯（不能靠函数内 import 绕过分层）', () => {
+    const alerts = evaluateEdges(
+      ['src/ui/a.py', 'src/session/s.py'],
+      [
+        {
+          from: 'src/ui/a.py',
+          to: 'src/session/s.py',
+          type: 'imports',
+          typeOnly: false,
+          line: 2,
+          targetKind: 'internal',
+          confidence: 'certain',
+          deferred: true,
+        },
+      ],
+      {
+        layers: { ui: ['src/ui/'], session: ['src/session/'] },
+        rules: { forbidden: [{ from: 'ui', to: ['session'] }] },
+        ...QUIET,
+      },
+    );
+    expect(alerts.filter((alert) => alert.rule === 'crossLayerForbidden')).toHaveLength(1);
+  });
+
+  it('默认不把 deferred 边算进环；deferredCycles=true 才报 fileCycle', () => {
+    const paths = ['src/a.py', 'src/b.py'];
+    const edges: readonly SnapshotEdge[] = [
+      {
+        from: 'src/a.py',
+        to: 'src/b.py',
+        type: 'imports',
+        typeOnly: false,
+        line: 1,
+        targetKind: 'internal',
+        confidence: 'certain',
+      },
+      {
+        from: 'src/b.py',
+        to: 'src/a.py',
+        type: 'imports',
+        typeOnly: false,
+        line: 2,
+        targetKind: 'internal',
+        confidence: 'certain',
+        deferred: true,
+      },
+    ];
+    const layers = { py: ['src/'] };
+
+    const off = evaluateEdges(paths, edges, { layers, ...QUIET });
+    expect(off.filter((alert) => alert.rule === 'fileCycle')).toEqual([]);
+
+    const on = evaluateEdges(paths, edges, {
+      layers,
+      rules: { deferredCycles: true },
+      ...QUIET,
+    });
+    const cycles = on.filter((alert) => alert.rule === 'fileCycle');
+    expect(cycles).toHaveLength(1);
+    expect(cycles[0]?.members).toEqual(['src/a.py', 'src/b.py']);
   });
 });
 

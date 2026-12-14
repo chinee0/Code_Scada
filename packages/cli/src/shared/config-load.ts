@@ -14,6 +14,7 @@ import { parse as parseYaml } from 'yaml';
 
 import { DEFAULT_SAMPLING, toPosix } from './sampling.js';
 import type { SamplingOptions } from './sampling.js';
+import type { LanguageId } from './language-detect.js';
 
 export class ConfigFileError extends Error {
   constructor(message: string) {
@@ -26,6 +27,8 @@ export interface LoadedConfig {
   readonly resolved: ResolvedConfig;
   readonly raw: ScadaConfigInput | null;
   readonly sampling: SamplingOptions;
+  /** `scada.yaml` 的 `python.sourceRoots`；未配置为空数组。 */
+  readonly pythonSourceRoots: readonly string[];
   /** 实际读取的配置文件绝对路径；零配置时为 null。 */
   readonly source: string | null;
 }
@@ -125,11 +128,35 @@ function readSampling(raw: Record<string, unknown> | null): SamplingOptions {
       throw new ConfigFileError('sampling.include 必须是字符串数组');
     }
   }
+  const languages = record['languages'];
+  if (
+    languages !== undefined &&
+    (!Array.isArray(languages) ||
+      languages.some((item) => item !== 'ts' && item !== 'python'))
+  ) {
+    throw new ConfigFileError("sampling.languages 只能是 'ts' | 'python' 数组");
+  }
   return {
     includeTests: includeTests === true,
     exclude: (exclude as string[] | undefined) ?? [],
     include: (include as string[] | undefined) ?? [],
+    ...(languages === undefined ? {} : { languages: languages as LanguageId[] }),
   };
+}
+
+function readPythonSourceRoots(raw: Record<string, unknown> | null): readonly string[] {
+  if (raw === null) return [];
+  const python = raw['python'];
+  if (python === undefined || python === null) return [];
+  if (typeof python !== 'object' || Array.isArray(python)) {
+    throw new ConfigFileError('python 必须是对象');
+  }
+  const roots = (python as Record<string, unknown>)['sourceRoots'];
+  if (roots === undefined) return [];
+  if (!Array.isArray(roots) || roots.some((item) => typeof item !== 'string')) {
+    throw new ConfigFileError('python.sourceRoots 必须是字符串数组');
+  }
+  return roots as string[];
 }
 
 /** 由已解析对象与来源标签组装 LoadedConfig。零配置传 `null`。 */
@@ -138,12 +165,19 @@ export function configFromObject(
   source: string | null,
 ): LoadedConfig {
   if (raw === null) {
-    return { resolved: resolveConfig(null), raw: null, sampling: DEFAULT_SAMPLING, source };
+    return {
+      resolved: resolveConfig(null),
+      raw: null,
+      sampling: DEFAULT_SAMPLING,
+      pythonSourceRoots: [],
+      source,
+    };
   }
   return {
     resolved: resolveConfig(raw as unknown as ScadaConfigInput),
     raw: raw as unknown as ScadaConfigInput,
     sampling: readSampling(raw),
+    pythonSourceRoots: readPythonSourceRoots(raw),
     source,
   };
 }

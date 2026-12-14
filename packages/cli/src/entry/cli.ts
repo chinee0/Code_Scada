@@ -12,6 +12,8 @@ import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { DEFAULT_PORT } from '../shared/constants.js';
+import { parseLangArg } from '../shared/language-detect.js';
+import type { LanguageId } from '../shared/language-detect.js';
 import { runDev } from './commands/dev.js';
 import { runDiff } from './commands/diff.js';
 import { runExport } from './commands/export.js';
@@ -33,7 +35,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
 ]);
 
 /** 可重复的取值开关：`--scope a --scope b` 等价于 `--scope a,b`。 */
-const REPEATABLE_FLAGS: ReadonlySet<string> = new Set(['scope']);
+const REPEATABLE_FLAGS: ReadonlySet<string> = new Set(['scope', 'python-path']);
 
 export interface ParsedArgs {
   readonly command: string | null;
@@ -98,10 +100,10 @@ function boolFlag(flags: ParsedArgs['flags'], name: string): boolean {
 const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（零 LLM / 零门禁）
 
 用量:
-  code-scada dev    [--root <dir>] [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-  code-scada diff   <base> [head] [--root <dir>] [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
-  code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>]
-  code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--scope <dir>]
+  code-scada dev    [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+  code-scada diff   <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
+  code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>] [--lang ...] [--python-path <dir>]...
+  code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
   code-scada mcp    [--root <dir>]
 
 说明:
@@ -129,6 +131,16 @@ function assignFlag(flags: Record<string, string | boolean>, name: string, value
 /** 子树聚焦参数：`--scope a,b --scope c` 都支持，返回去空后的列表。 */
 function scopeFlag(flags: ParsedArgs['flags']): readonly string[] {
   const raw = flags['scope'];
+  const text = typeof raw === 'string' ? raw : '';
+  if (text.trim() === '') return [];
+  return text
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+}
+
+function listFlag(flags: ParsedArgs['flags'], name: string): readonly string[] {
+  const raw = flags[name];
   const text = typeof raw === 'string' ? raw : '';
   if (text.trim() === '') return [];
   return text
@@ -199,6 +211,14 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
   const configPath = stringFlag(flags, 'config');
   const scope = scopeFlag(flags);
   const tsconfigPath = stringFlag(flags, 'tsconfig');
+  const pythonPaths = listFlag(flags, 'python-path');
+  let lang: readonly LanguageId[] | null;
+  try {
+    lang = parseLangArg(stringFlag(flags, 'lang'));
+  } catch (error) {
+    logger.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
 
   try {
     switch (command) {
@@ -214,6 +234,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           configPath,
           open: command === 'dev' && !mcp && !boolFlag(flags, 'no-open'),
           mcp,
+          lang,
+          pythonPaths,
           logger,
         });
       }
@@ -235,6 +257,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           configPath,
           json: boolFlag(flags, 'json'),
           verbose: boolFlag(flags, 'verbose'),
+          lang,
+          pythonPaths,
           logger,
         });
       }
@@ -259,6 +283,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           actor: stringFlag(flags, 'actor'),
           includeTests,
           configPath,
+          lang,
+          pythonPaths,
           logger,
         });
       }
@@ -287,6 +313,8 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           configPath,
           scope,
           tsconfigPath,
+          lang,
+          pythonPaths,
           logger,
         });
       }

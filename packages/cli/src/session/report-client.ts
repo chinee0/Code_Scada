@@ -18,6 +18,7 @@ export type { JournalEntry };
 import { renderCurrentDelta, renderJournal } from '../drivers/store/report-render.js';
 import type { RenderMeta } from '../drivers/store/report-render.js';
 import type { SamplingStats } from '../shared/sampling.js';
+import type { LanguageId } from '../shared/language-detect.js';
 import { DEFAULT_PORT, DETECT_TIMEOUT_MS } from '../shared/constants.js';
 import type { Logger } from '../shared/log.js';
 
@@ -126,6 +127,7 @@ export interface ReportSource {
   /** 报告头部要用的元信息（采样边界 / 触及层投影）。 */
   readonly samplingStats: SamplingStats | null;
   readonly samplingInclude: readonly string[];
+  readonly languages?: readonly LanguageId[] | undefined;
   readonly projection: LayerProjection | null;
   readJournal(): readonly unknown[];
   computeDiff(options: { readonly baseRef: string; readonly headRef: string }): {
@@ -161,6 +163,7 @@ export function exportReportFor(
     verbose: options.verbose === true,
     ...(source.samplingStats !== null ? { samplingStats: source.samplingStats } : {}),
     samplingInclude: source.samplingInclude,
+    ...(source.languages === undefined ? {} : { languages: source.languages }),
     projection: source.projection,
   };
 

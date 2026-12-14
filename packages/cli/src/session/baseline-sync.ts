@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Alert, LayerProjection, RefLabel, Snapshot } from '@code-scada/core';
+import type { Alert, LanguageAdapter, LayerProjection, RefLabel, Snapshot } from '@code-scada/core';
 
 import { detectGit } from '../drivers/git/repo.js';
 import { findGitDir } from '../drivers/git/repo.js';
@@ -66,9 +66,12 @@ export function loadGitBaseline(input: {
   readonly sampling: SamplingOptions;
   readonly logger: Logger;
   readonly derive: DeriveFn;
+  readonly adapters?: readonly LanguageAdapter[] | undefined;
 }): GitBaseline | null {
   try {
-    const loaded = loadSnapshotForRef(input.root, input.head, input.sampling, input.logger);
+    const loaded = loadSnapshotForRef(input.root, input.head, input.sampling, input.logger, {
+      ...(input.adapters === undefined ? {} : { adapters: input.adapters }),
+    });
     const derived = input.derive(loaded.snapshot);
     return {
       snapshot: loaded.snapshot,
@@ -93,6 +96,7 @@ export interface HeadSyncInput {
   readonly sampling: SamplingOptions;
   readonly logger: Logger;
   readonly derive: DeriveFn;
+  readonly adapters?: readonly LanguageAdapter[] | undefined;
 }
 
 export interface HeadSyncResult {
@@ -130,6 +134,7 @@ export function syncGitBaseline(input: HeadSyncInput): HeadSyncResult {
     sampling: input.sampling,
     logger: input.logger,
     derive: input.derive,
+    ...(input.adapters === undefined ? {} : { adapters: input.adapters }),
   });
   if (baseline !== null) {
     input.logger.info(`Git HEAD 变化，基线已切换到 ${next.head.slice(0, 7)}`);
@@ -148,6 +153,7 @@ export function initialBaseline(input: {
   readonly sampling: SamplingOptions;
   readonly logger: Logger;
   readonly derive: DeriveFn;
+  readonly adapters?: readonly LanguageAdapter[] | undefined;
 }): GitBaseline | null {
   if (!input.git.isRepository || input.git.head === null) return null;
   return loadGitBaseline({
@@ -156,5 +162,6 @@ export function initialBaseline(input: {
     sampling: input.sampling,
     logger: input.logger,
     derive: input.derive,
+    ...(input.adapters === undefined ? {} : { adapters: input.adapters }),
   });
 }

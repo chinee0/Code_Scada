@@ -9,8 +9,9 @@
 
 import { spawn } from 'node:child_process';
 
-import { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { createRuntime } from '../../session/runtime-factory.js';
 import type { RuntimeState } from '../../session/workspace-session.js';
+import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 import { serveMcp } from '../mcp/serve.js';
 import { startServer } from '../http/server.js';
@@ -26,6 +27,8 @@ export interface DevOptions {
   readonly tsconfigPath: string | null;
   readonly open: boolean;
   readonly mcp: boolean;
+  readonly lang: readonly LanguageId[] | null;
+  readonly pythonPaths: readonly string[];
   readonly logger: Logger;
 }
 
@@ -51,13 +54,15 @@ function openBrowser(url: string, logger: Logger): void {
 }
 
 export async function runDev(options: DevOptions): Promise<number> {
-  const runtime = WorkspaceRuntime.create({
+  const runtime = await createRuntime({
     root: options.root,
     includeTests: options.includeTests,
     configPath: options.configPath,
     scope: options.scope,
     tsconfigPath: options.tsconfigPath,
     logger: options.logger,
+    lang: options.lang,
+    pythonPaths: options.pythonPaths,
   });
 
   if (options.mcp) {
@@ -90,7 +95,7 @@ export async function runDev(options: DevOptions): Promise<number> {
   options.logger.info(`Code SCADA 正在监听 ${options.root}`);
   options.logger.info(`  仓库      ${gitLine}`);
   options.logger.info(`  基线      ${describeBaseline(state)}`);
-  options.logger.info(`  采样      ${state.snapshot.files.length} 文件${state.sampling.includeTests ? '（含测试）' : '（不含测试）'}`);
+  options.logger.info(`  采样      ${state.snapshot.files.length} 文件（语言 ${state.sampling.languages?.join('+') ?? 'ts'}）${state.sampling.includeTests ? '（含测试）' : '（不含测试）'}`);
   options.logger.info(`  接口      ${server.url}/api/state`);
   options.logger.info(`  WS        ${server.url.replace('http', 'ws')}/ws`);
   options.logger.info(`  配置      ${state.configSource ?? '零配置（按目录自动推导分层）'}`);

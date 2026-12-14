@@ -309,7 +309,9 @@ function FileDetail({
       ) : (
         <ul className="edge-list">
           {out.map((edge) => (
-            <li key={`${edge.to}-${String(edge.line)}`}>
+            <li
+              key={`${edge.from}-${edge.to}-${String(edge.line)}-${edge.typeOnly ? 't' : 'v'}-${edge.deferred === true ? 'd' : 'n'}`}
+            >
               <span
                 style={{
                   color: edge.targetKind === 'external' ? 'var(--text-mute)' : 'var(--text-dim)',
@@ -319,6 +321,9 @@ function FileDetail({
               </span>
               {edge.typeOnly ? (
                 <span style={{ color: 'var(--text-mute)' }}>type-only</span>
+              ) : null}
+              {edge.deferred === true ? (
+                <span style={{ color: 'var(--text-mute)' }}>deferred</span>
               ) : null}
             </li>
           ))}

@@ -1,6 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
-import { buildEditorUri, normalizeLocalRoot } from './host-bridge';
+import { buildEditorUri, normalizeLocalRoot, resolveHostBridge } from './host-bridge';
+import type { NativeHostCapabilities } from './host-bridge';
+
+const HOST_KEY = '__CODE_SCADA_HOST__';
+
+function setNativeHost(value: NativeHostCapabilities | undefined): void {
+  (globalThis as unknown as Record<string, NativeHostCapabilities | undefined>)[HOST_KEY] = value;
+}
+
+afterEach(() => {
+  setNativeHost(undefined);
+});
 
 describe('HostBridge · 编辑器 URI 组装', () => {
   it('Windows 盘符路径：盘符前必须补一个斜杠', () => {
@@ -65,5 +76,43 @@ describe('HostBridge · 编辑器 URI 组装', () => {
   it('normalizeLocalRoot 统一分隔符并去掉尾斜杠', () => {
     expect(normalizeLocalRoot('C:\\Users\\dev\\repo\\')).toBe('C:/Users/dev/repo');
     expect(normalizeLocalRoot('/home/dev/repo///')).toBe('/home/dev/repo');
+  });
+});
+
+describe('HostBridge · 宿主能力解析', () => {
+  it('无注入对象时退化为浏览器实现：不能选目录，pickDirectory 返回 null', async () => {
+    const bridge = resolveHostBridge({ localRoot: 'C:\\repo', scheme: 'vscode' });
+    expect(bridge.canPickDirectory).toBe(false);
+    await expect(bridge.pickDirectory()).resolves.toBeNull();
+    await expect(bridge.getLocalRoot()).resolves.toBe('C:\\repo');
+  });
+
+  it('注入原生能力后委托 pickDirectory 与 openInEditor，并带全参数', async () => {
+    const calls: unknown[] = [];
+    const host: NativeHostCapabilities = {
+      async pickDirectory(): Promise<string | null> {
+        calls.push('pick');
+        return 'D:\\projects\\picked';
+      },
+      openInEditor(target): void {
+        calls.push(target);
+      },
+    };
+    setNativeHost(host);
+
+    const bridge = resolveHostBridge({ localRoot: 'D:\\projects\\picked', scheme: 'cursor' });
+    expect(bridge.canPickDirectory).toBe(true);
+    await expect(bridge.pickDirectory()).resolves.toBe('D:\\projects\\picked');
+
+    bridge.openInEditor('src/nested/a.ts', 9);
+    expect(calls).toEqual([
+      'pick',
+      {
+        scheme: 'cursor',
+        localRoot: 'D:\\projects\\picked',
+        relPath: 'src/nested/a.ts',
+        line: 9,
+      },
+    ]);
   });
 });
