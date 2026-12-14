@@ -10,6 +10,7 @@
 import { spawn } from 'node:child_process';
 
 import { createRuntime } from '../../session/runtime-factory.js';
+import { WorkspaceManager } from '../../session/workspace-manager.js';
 import type { RuntimeState } from '../../session/workspace-session.js';
 import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
@@ -66,8 +67,10 @@ export async function runDev(options: DevOptions): Promise<number> {
   });
 
   if (options.mcp) {
+    // 交给 Manager：启动即打开该目录，同时保留 open_workspace 动态切仓的能力。
+    const manager = WorkspaceManager.create({ logger: options.logger, initialRuntime: runtime });
     options.logger.info('MCP stdio 模式：stdout 只输出 JSON-RPC 帧，诊断全部走 stderr');
-    await serveMcp({ runtime, logger: options.logger });
+    await serveMcp({ manager, logger: options.logger });
     return 0;
   }
 

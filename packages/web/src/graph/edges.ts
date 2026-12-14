@@ -9,6 +9,7 @@ import type { ApiState, Signal } from '../drivers/api-types';
 
 import { compareIds, signalFor } from './grouping';
 import type { GraphEdge } from './model';
+import { edgePlanStatusOf } from './proposal-overlay';
 
 /* ------------------------------------------------------------------ */
 /* 文件级（L2 / ALL）                                                  */
@@ -25,6 +26,7 @@ export interface FileEdgeDraft {
   readonly total: number;
   readonly runtime: number;
   readonly typeOnly: number;
+  readonly planStatus?: 'plan-add' | 'plan-remove';
 }
 
 export function fileEdgeDrafts(
@@ -47,6 +49,7 @@ export function fileEdgeDrafts(
     const isChanged = state.delta.edgesAdded.some(
       (item) => item.from === edge.from && item.to === edge.to,
     );
+    const planStatus = edgePlanStatusOf(state, edge.from, edge.to);
     drafts.push({
       id: `edge:${edge.from}->${edge.to}`,
       source: `file:${edge.from}`,
@@ -58,6 +61,7 @@ export function fileEdgeDrafts(
       total: 1,
       runtime: edge.typeOnly ? 0 : 1,
       typeOnly: edge.typeOnly ? 1 : 0,
+      ...(planStatus === null ? {} : { planStatus }),
     });
   }
   void includeTypeOnly;
@@ -87,6 +91,12 @@ export function mergeFileEdges(
       total: existing.total + draft.total,
       runtime: existing.runtime + draft.runtime,
       typeOnly: existing.typeOnly + draft.typeOnly,
+      // 合并后仍保留任一侧的拟修改标记（同一条边不会既拟增又拟删）。
+      ...(existing.planStatus !== undefined
+        ? {}
+        : draft.planStatus === undefined
+          ? {}
+          : { planStatus: draft.planStatus }),
     });
   }
 

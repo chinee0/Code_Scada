@@ -22,6 +22,7 @@ import {
   subdirOf,
 } from './grouping';
 import type { GraphModel, GraphNode, GraphOptions } from './model';
+import { ghostFiles, ghostNode } from './proposal-overlay';
 
 export function buildFileScope(
   state: ApiState,
@@ -87,6 +88,24 @@ export function buildFileScope(
     }
   }
 
+  // 拟删幽灵节点：虚拟快照里已经没有它了，但预演时必须看见"这层少了什么"。
+  // 父容器只在**已存在**的里面挑（挂到不存在的 parent 上 Cytoscape 会直接丢节点）。
+  const dirIds = new Set(dirNodes.map((node) => node.id));
+  const rootDirId = dirNodeId(layerName, null);
+  for (const ghost of ghostFiles(state)) {
+    if (containers === 'dir-only' && ghost.layer !== layerName) continue;
+    const subdir = subdirOf(ghost.path, base);
+    const candidate = dirNodeId(layerName, subdir);
+    const parent = dirIds.has(candidate)
+      ? candidate
+      : dirIds.has(rootDirId)
+        ? rootDirId
+        : containers === 'layer-and-dir'
+          ? `layer:${layerName}`
+          : null;
+    nodes.push(ghostNode(state, ghost, parent));
+  }
+
   if (containers === 'layer-and-dir') {
     layerContainer = {
       id: layerContainerId,
@@ -113,11 +132,12 @@ export function buildFileScope(
     .filter((edge) => keep.has(edge.source) && keep.has(edge.target));
 
   // onlyChanged：保留有信号的叶子、它们的祖先容器，以及两端都在的边。
+  // 拟修改节点例外：预演时"拟删"本身没有 signal，但它是这一屏最该被看见的东西。
   const finalNodes = options.onlyChanged
     ? (() => {
         const visible = new Set<string>();
         for (const node of nodes) {
-          if (node.signal !== 'normal') visible.add(node.id);
+          if (node.signal !== 'normal' || node.planStatus !== undefined) visible.add(node.id);
         }
         const result: GraphNode[] = [];
         let parentId: string | null = null;

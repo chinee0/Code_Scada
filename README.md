@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#three-hard-guarantees)
-[![Tests](https://img.shields.io/badge/Tests-405%20passing-22c55e)](#development)
+[![Tests](https://img.shields.io/badge/Tests-501%20passing-22c55e)](#development)
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -18,7 +18,7 @@
 
 <img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 Architecture Overview" width="100%" />
 
-<sub><em>Code SCADA monitoring its own 4-package, 14-layer unidirectional architecture (<code>85 files</code>, <code>0 red alerts</code>, <code>0 amber alerts</code>) with ELK orthogonal obstacle-avoidance routing.</em></sub>
+<sub><em>Code SCADA monitoring its own 4-package, 14-layer unidirectional architecture (<code>115 files</code>, <code>14 layers</code>, <code>0 red alerts</code>, <code>0 amber alerts</code>) with ELK orthogonal obstacle-avoidance routing.</em></sub>
 
 </div>
 
@@ -63,6 +63,8 @@ Code SCADA integrates three capabilities into one live console: **readable visua
 - **Zero-Config Ready + Optional `scada.yaml`**: Runs out of the box on any TypeScript/ESM repository by inferring layers from directory structure and running built-in steady-state checks (runtime cycles & large files). Add `scada.yaml` to enforce custom layers, allowlists, forbidden boundaries, and `fileKinds` rules.
 - **Python 3 Static AST (Lazy WASM)**: Enable Python with `--lang python` / `--lang ts,python` (or `sampling.languages` in `scada.yaml`). Python files are parsed entirely in-process by Tree-sitter WASM loaded on demand; pure-TS repositories never load the WASM binary. Supports repeatable `--python-path <dir>`, automatic source-root discovery from `pyproject.toml` (`[tool.pyright]`, `[tool.setuptools.packages.find]`, `[tool.pytest.ini_options]`), `pyrightconfig.json` (`extraPaths` and `executionEnvironments[].extraPaths`), and conventional `src/` layouts including PEP 420 namespace packages. `if TYPE_CHECKING:` imports are classified `typeOnly`; imports inside functions/methods are marked `deferred: true`—they still trigger cross-layer red alerts, but stay out of `noCycles` by default and only join cycle detection when `rules.deferredCycles: true`. Mismatched Python source roots produce actionable diagnostics, and Git history comparison parses Python edges from the historical commit's own `pyproject.toml` / `pyrightconfig.json`, with cache fingerprints isolating `--python-path` / `python.sourceRoots` variants.
 - **Thin Electron Desktop Shell (`packages/desktop`, <150 LOC)**: `pnpm desktop` opens a native window with a welcome screen (native folder picker, project type `Auto / TS / Python / Mixed`, Scope, recent projects), then reuses the same local server and web UI. A top-bar capsule hot-switches workspaces without restarting the server. `packages/web` stays free of Electron coupling: the shell only injects the generic `window.__CODE_SCADA_HOST__` bridge.
+- **Proposal Overlay & What-If Dry-Run (v0.7)**: Describe an architectural change as **data**, not code—six declarative atomic operations (`addFiles`, `removeFiles`, `moveFiles`, `modifyFiles`, `addEdges`, `removeEdges`), where `moveFiles` automatically rewrites both inbound and outbound edges. Code SCADA then applies the proposal to an **in-memory virtual snapshot** and re-runs the full `AlertEngine` **before you touch a single file**, so you see the exact cross-layer violations, new cycles, and cleared alerts it would cause. A patch self-check surfaces hallucinated paths ("file `X` does not exist") instead of silently succeeding. The desktop canvas overlays every planned node/edge in ISA-101 dashed cyan (`plan-add`) / indigo (`plan-modify`, `plan-move`) / rose (`plan-remove`)—and a genuinely red simulated edge stays **solid red and wins over any plan styling**. A right-hand panel adds a **Plan vs. Reality** progress bar (landed / pending / unplanned), per-rule alert diffs, and JSON paste-import. Proposals live in the user-level state directory; the target repository is never written.
+- **Deterministic Mermaid (`.mmd`) Export for Cross-AI Review (v0.7)**: Export the architecture as byte-reproducible Mermaid in four granularities—`impact` (seed = changes ∪ alerts ∪ proposed edits, expanded by exactly one hop; the token-efficient default for large repos), `L1` (layer topology), `L2` (one layer's subdirectories plus boundary reference nodes), and `all` (full repository, soft-truncated by priority: planned > red > changed > path order). Node/subgraph IDs are always generated (`n1…nk`, `sg1…sgm`), so paths containing `end`, `[1]`, or quotes can never break the grammar; labels are escaped; red/plan edges get exact `linkStyle` indices. Each export carries a `%%` header with repo/language/baseline, the delta summary, and the red-alert list—so a reviewing model gets the architectural context, not just a graph. The top-bar `MMD ▾` popover offers live preview, token estimation, one-click ```` ```mermaid ```` copy, and `.mmd` download.
 
 ---
 
@@ -76,7 +78,7 @@ Drilling into `cli-entry` organizes files into clean directory blocks (`(层根)
 
 ### Full Monorepo Panorama (`Layer > Subdirectory > File`)
 
-Two-level nested compound layout across all 4 packages, 14 layers, and 85 source files of Code SCADA itself, with orthogonal obstacle-avoidance bus routing:
+Two-level nested compound layout across all 4 packages, 14 layers, and 115 source files of Code SCADA itself, with orthogonal obstacle-avoidance bus routing:
 
 <img src="./docs/assets/panorama-all.png" alt="Code SCADA Full Monorepo Panorama" width="100%" />
 
@@ -158,6 +160,10 @@ cd Code_Scada
 pnpm install
 pnpm build
 
+# 0) Optional: register the CLI on your PATH (then `code-scada` works from any directory,
+#    any sibling repository, or any git worktree—no hard-coded repo paths)
+pnpm --filter @code-scada/cli link --global
+
 # 1) Monitor any local TypeScript project (works zero-config out of the box)
 node packages/cli/dist/bin.js dev --root /path/to/your-ts-repo
 
@@ -170,6 +176,9 @@ node packages/cli/dist/bin.js dev --root /path/to/monorepo --scope src/features/
 # 4) Or launch the Electron desktop shell (welcome screen / recent projects / hot switch)
 pnpm desktop
 pnpm desktop -- --root /path/to/your-repo
+
+# 5) Or take a one-shot, read-only snapshot (no port, no watcher, no browser, always exits 0)
+code-scada state --root . --json
 ```
 
 Open **[http://127.0.0.1:6205](http://127.0.0.1:6205)** in your browser. Edit any source file and watch the topology and delta counters update live.
@@ -193,18 +202,24 @@ node packages/cli/dist/bin.js dev --root /path/to/mixed-repo --lang ts,python --
 ## CLI Commands
 
 ```bash
-code-scada dev    [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-code-scada diff   <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
-code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada mcp    [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada dev     [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests] [--json]
+code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
+code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--no-activate] [--json]
+code-scada export  [--format md|json|mmd] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
+                   [--level L1|L2|all|impact] [--layer <name>] [--direction LR|TB] [--include-type-only] [--include-external] [--no-header] [--max-nodes <n>]
+                   [--proposal active|none|<id>]
+code-scada mcp     [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests]
 ```
 
 - **`dev`**: Starts the recursive file watcher, local HTTP/WS server (default port `6205`), and static dashboard. Pass `--mcp` to run exclusively in MCP stdio mode (no HTTP server).
+- **`state`**: One-shot **read-only** full-state snapshot: layer stats, **all existing alerts grouped by rule** (`counts.alertsByRule`), parse **diagnostics**, and the delta summary—then exits. Occupies no port, installs no `fs.watch`, opens no browser. `--json` emits exactly what MCP `get_architecture_state` returns, so a stock alert is never mistaken for "no violations" and an unloaded `tsconfig` alias can never look like a clean repo. Exit code is **always `0`** regardless of alert count.
 - **`diff <base> [head]`**: Computes semantic structural delta between two Git refs (or `base` vs. live `workspace` when `head` is omitted) without touching your working tree.
 - **`report`**: Records an intent entry. Auto-detects a running `dev` server on the matching `localRoot` (to broadcast over WS) or falls back to appending `journal.jsonl` in the user-level state directory.
-- **`export`**: Exports the recorded Journal (`journal.jsonl`) or live workspace delta (`--current`, optionally against `--base <ref>`) as Markdown or JSON. Reports aggregate `(from, to)` edges into `[value]` / `[type]` / `[value+type]`, omit allowed cross-layer noise unless `--verbose` is passed, and print sampling coverage & touched-layer breakdowns in the header.
-- **`mcp`**: Runs the JSON-RPC 2.0 MCP server over `stdin`/`stdout` (all diagnostics strictly write to `stderr`).
+- **`propose --file <path|->`**: Saves a declarative proposal and **dry-runs it immediately** (reads JSON from a file, or stdin with `-`). Detects a running `dev`/desktop server for the same repository and hot-pushes it for a live preview; otherwise it persists the proposal and evaluates it locally. Prints planned add/modify/remove counts, simulated new red alerts and cycles, patch self-check warnings, and landing progress. Architecture alerts (even simulated red ones) never change the exit code.
+- **`export`**: Exports the recorded Journal (`journal.jsonl`), the live workspace delta (`--current`, optionally against `--base <ref>`), or a **deterministic Mermaid diagram** (`--format mmd`). Markdown/JSON reports aggregate `(from, to)` edges into `[value]` / `[type]` / `[value+type]`, omit allowed cross-layer noise unless `--verbose` is passed, and print sampling coverage & touched-layer breakdowns in the header. Mermaid export supports `--level L1|L2|all|impact` (default `L1`), `--layer <name>` for `L2`, `--direction LR|TB`, `--include-type-only`, `--include-external`, `--no-header`, `--max-nodes <n>`, and `--proposal active|none|<id>` to export the proposed world instead of the real one.
+- **`mcp`**: Runs the JSON-RPC 2.0 MCP server over `stdin`/`stdout` (all diagnostics strictly write to `stderr`). Omitting `--root` starts in a **zero-scan empty state**, so one long-lived MCP process can serve many projects and git worktrees—the agent calls `open_workspace` to switch.
 - **Monorepo Flags (`--scope`, `--tsconfig`)**: Keep `--root` at your project root so `tsconfig` `paths` stay intact and pass `--scope <dir>` (repeatable or comma-separated) to prune sampling to a subtree; use `--tsconfig <path>` to override explicit config lookup (when omitted, Code SCADA searches upward from `--root` and stops at `.git`).
 - **Language Flags (`--lang`, `--python-path`)**: `--lang auto|ts|python|ts,python` overrides automatic language detection. `--python-path <dir>` is repeatable/comma-separated and adds Python import roots relative to `--root`; it also participates in Git snapshot cache fingerprints.
 - **Exit Codes**: `0` success (always `0` regardless of architecture alerts), `2` invalid arguments or invalid `--root` / `--lang`, `1` internal runtime error.
@@ -308,16 +323,25 @@ Configure any MCP-compatible client:
 {
   "mcpServers": {
     "code-scada": {
-      "command": "node",
-      "args": ["/path/to/Code_Scada/packages/cli/dist/bin.js", "mcp", "--root", "/path/to/your-ts-repo"]
+      "command": "code-scada",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Exposed MCP tools:
-- `get_architecture_state`: Refreshes the workspace snapshot in memory and returns compact layer stats, active alerts, and current `StructuralDelta`.
-- `report_change`: Refreshes the snapshot, binds the claimed `{ feature, measures, notes?, actor? }` to the live `StructuralDelta`, and appends to `journal.jsonl` in the user-level state directory.
+> **One instance, many projects.** With `--root` omitted, MCP starts in a **zero-scan empty state**, so a single long-lived MCP process can serve multiple projects **and multiple git worktrees** of the same repository. The agent calls `open_workspace` to switch; until it does, every other tool returns a clear `isError` explaining exactly that. Pass `--root <dir>` (or use `dev --mcp`) to open a repository at startup—switching still works afterwards.
+
+Six standard tools:
+
+| Tool | Purpose |
+|---|---|
+| `open_workspace` | Opens/switches the workspace: `root` (required), `projectType?`, `scope?`, `configPath?`, `tsconfigPath?`, `pythonPaths?`, `includeTests?`. Invalid paths/config return `isError` **without breaking the previously opened workspace**. |
+| `get_architecture_state` | Refreshes from disk and returns compact layer stats, **all existing alerts with per-rule counts (`counts.alertsByRule`)**, parse **`diagnostics`** (unloaded aliases / Python source roots), live `StructuralDelta`, and proposal summary. |
+| `report_change` | Binds `{ feature, measures, notes?, actor? }` to the live `StructuralDelta` and appends to `journal.jsonl` in the **user-level state directory** (zero writes into the target repository). |
+| `export_mermaid` | Returns deterministic `.mmd` text: `level`, `layer?`, `direction?`, `includeTypeOnly?`, `includeExternal?`, `includeHeader?`, `maxNodes?`, `proposal?` (`active` / `none` / id). |
+| `propose_changes` | Saves a proposal and dry-runs it immediately (`id?`, `title`, `ops`, `mode?: replace\|merge`, `activate?`); returns simulated `alertsRaised` / `alertsCleared` / `cyclesAdded`, patch `warnings`, and landing `progress`. |
+| `clear_proposal` | Exits the preview; with `{ id, delete: true }` also deletes the stored proposal. |
 
 ---
 
@@ -325,14 +349,22 @@ Exposed MCP tools:
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/state` | Live `Snapshot`, `LayerProjection`, `Alert[]`, baseline `StructuralDelta`, `diagnostics`, `localRoot`, `editorScheme`; returns `{ "empty": true }` before a workspace is opened |
+| `GET` | `/api/state` | Live `Snapshot`, `LayerProjection`, `Alert[]`, baseline `StructuralDelta`, `diagnostics`, `localRoot`, `editorScheme`, plus `proposals` summaries and `activeProposal` (evaluation + progress); returns `{ "empty": true }` before a workspace is opened |
 | `GET` | `/api/workspace` | Active workspace spec + recent workspace list (`active: null` in welcome state) |
-| `POST` | `/api/workspace/open` | Open/switch workspace: `{ root, projectType?, scope?, configPath?, tsconfigPath?, includeTests? }`; returns `{ active, recent, state }` |
+| `POST` | `/api/workspace/open` | Open/switch workspace: `{ root, projectType?, scope?, configPath?, tsconfigPath?, pythonPaths?, includeTests? }`; returns `{ active, recent, state }` |
 | `GET` | `/api/git/refs` | Branches, tags, latest 30 commits, and parsed GitHub HTTPS URL (`null` if non-GitHub) |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | In-memory structural diff; `includeGraph=1` attaches head-side `snapshot` / `projection` / `alerts` |
 | `GET` | `/api/journal` | List recorded intent + structural delta entries from `journal.jsonl` |
 | `POST` | `/api/journal` | Report `{ feature, measures, notes?, actor? }`; server binds current `StructuralDelta` (`201`) |
 | `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | Download Markdown or JSON report (`content-disposition: attachment`) |
+| `GET` | `/api/export?format=mmd&level=L1\|L2\|all\|impact&layer=<name>&proposal=active\|none\|<id>&meta=1` | Download deterministic `.mmd` (`text/plain`, attachment); `meta=1` returns JSON metrics (`code`, node/edge/line counts, `estimatedTokens`, `truncated`) for the live preview |
+| `GET` | `/api/proposals` | `{ activeId, proposals }` — proposal summaries (counts + `active`) |
+| `POST` | `/api/proposals` | Create/replace a proposal: `{ proposal, activate? }` → `201 { proposal, evaluation, progress }` |
+| `PATCH` | `/api/proposals/:id` | Incrementally merge `ops` and/or update `title`/`summary` → `200 { proposal, evaluation, progress }` |
+| `POST` | `/api/proposals/:id/activate` | Activate the what-if preview → `200 { activeId, evaluation, progress }` |
+| `POST` | `/api/proposals/deactivate` | Exit the preview → `200 { activeId: null }` |
+| `DELETE` | `/api/proposals/:id` | Delete a proposal → `200 { deleted, activeId }` |
+| `GET` | `/api/proposals/:id/progress` | Plan vs. Reality landing progress (`landed` / `pending` / `unplanned`) |
 | `POST` | `/api/baseline/reset` | Reset the live workspace baseline to the current snapshot |
 | `GET` | `/api/health` | Health probe (`{ "ok": true }`) |
 | `WS` | `/ws` | Sends full initial state on connect, then pushes live state updates on file changes |
@@ -365,7 +397,8 @@ Runtime state lives in a user-level state directory (`%LOCALAPPDATA%/code-scada/
 ## Roadmap & Non-Goals
 
 ### Status & Roadmap
-- **v0.6 (Current)**: TypeScript AST + Python 3.12 static AST via lazily loaded Tree-sitter WASM; `--lang` / `--python-path`; `pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` source-root discovery; `TYPE_CHECKING` and deferred-import semantics; Python-aware Git history diffing with cache isolation; `<150`-line Electron desktop shell with welcome picker, recent projects, and top-bar workspace hot switching.
+- **v0.7 (Current)**: **Proposal Overlay & What-If Dry-Run** — six declarative atomic operations, in-memory virtual snapshot + full `AlertEngine` re-run (cross-layer violations, new cycles, cleared alerts), patch self-check warnings, ISA-101 dashed plan overlays (with solid red winning over any plan styling), Plan vs. Reality landing progress, JSON paste-import, and CLI/HTTP/MCP entrypoints (`propose`, `/api/proposals*`, `propose_changes` / `clear_proposal`). **Deterministic Mermaid export** — four granularities (`impact` / `L1` / `L2` / `all`), byte-reproducible output, generated IDs and escaped labels, `%%` architecture/alert header, `linkStyle` exactness, and a top-bar `MMD ▾` preview with token estimation and one-click fenced copy. Plus **`code-scada state`** (one-shot read-only snapshot with `alertsByRule` + `diagnostics`) and **MCP dynamic workspace switching** (`open_workspace`, zero-scan empty start, `pythonPaths`-aware reopening).
+- **v0.6 (Completed)**: TypeScript AST + Python 3.12 static AST via lazily loaded Tree-sitter WASM; `--lang` / `--python-path`; `pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` source-root discovery; `TYPE_CHECKING` and deferred-import semantics; Python-aware Git history diffing with cache isolation; `<150`-line Electron desktop shell with welcome picker, recent projects, and top-bar workspace hot switching.
 - **M1 (Completed)**: ISA-101 L1/L2/L3/Panorama UI, ELK routing, subtree scope, tsconfig rebasing/alias diagnostics, aggregated edge reports, per-layer large-file thresholds, `fs.watch` + WebSocket telemetry, zero-write user state cache, pure in-memory Git history diffing, HTTP/CLI/MCP telemetry, and MD/JSON export.
 - **M2 (Planned)**: Opt-in `TypeChecker` pass for function/class-level `calls`, `inherits`, and `implements`; `git cat-file --batch` for 10k+ file repositories.
 
@@ -382,7 +415,7 @@ Runtime state lives in a user-level state directory (`%LOCALAPPDATA%/code-scada/
 pnpm install
 pnpm build       # Builds core, web (Vite + clean check), cli, desktop; copies web dist into cli/dist/web
 pnpm typecheck   # Type-checks all 4 packages including *.test.ts / *.test.tsx
-pnpm test        # Runs Vitest suite (38 files / 405 tests passing)
+pnpm test        # Runs Vitest suite (44 files / 501 tests passing)
 pnpm desktop     # Launches the Electron desktop shell
 pnpm desktop:dev # Builds everything, then launches the desktop shell
 ```

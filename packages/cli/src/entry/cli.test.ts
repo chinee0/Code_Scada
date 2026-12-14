@@ -179,6 +179,114 @@ describe('非 Git 仓库上的可用性（优雅降级）', () => {
   });
 });
 
+/* ------------------------------------------------------------------ */
+/* export · --format mmd                                               */
+/* ------------------------------------------------------------------ */
+
+function makeMmdRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), 'scada-mmd-'));
+  mkdirSync(join(root, 'src', 'a'), { recursive: true });
+  mkdirSync(join(root, 'src', 'b'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a', 'x.ts'), 'export const a = 1;\n');
+  writeFileSync(
+    join(root, 'src', 'a', 'z.ts'),
+    "import { b } from '../b/y';\nexport const z = b;\n",
+  );
+  writeFileSync(join(root, 'src', 'b', 'y.ts'), 'export const b = 2;\n');
+  writeFileSync(join(root, 'scada.yaml'), "layers:\n  alpha: ['src/a']\n  beta: ['src/b']\n");
+  return root;
+}
+
+describe('export · Mermaid 三通道之一（CLI）', () => {
+  it('--format mmd 不需要 --current，四档粒度都能出图', async () => {
+    const root = makeMmdRepo();
+    try {
+      for (const level of ['L1', 'L2', 'impact', 'all']) {
+        const args = ['export', '--format', 'mmd', '--level', level, '--root', root];
+        if (level === 'L2') args.push('--layer', 'alpha');
+        const { code, text } = await captureStdout(() => main(args, quietLogger));
+        expect(code).toBe(0);
+        expect(text).toContain('flowchart LR');
+        expect(text).toContain('%% 仓库:');
+        if (level === 'L2') expect(text).toContain('subgraph');
+      }
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('--no-header / --direction TB / --max-nodes 生效', async () => {
+    const root = makeMmdRepo();
+    try {
+      const { code, text } = await captureStdout(() =>
+        main(
+          [
+            'export',
+            '--format',
+            'mmd',
+            '--level',
+            'all',
+            '--direction',
+            'TB',
+            '--no-header',
+            '--max-nodes',
+            '1',
+            '--root',
+            root,
+          ],
+          quietLogger,
+        ),
+      );
+      expect(code).toBe(0);
+      expect(text.startsWith('flowchart TB')).toBe(true);
+      expect(text).not.toContain('%% ');
+      // --max-nodes 1：只剩 1 个节点，且头被关掉后不再有截断提示
+      const nodes = text.split('\n').filter((line) => /^\s{2,4}n\d+\["/.test(line));
+      expect(nodes).toHaveLength(1);
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('非法 --level / L2 缺 --layer / 非法 --direction / 非法 --max-nodes 都返回 2', async () => {
+    const root = makeMmdRepo();
+    try {
+      const cases: readonly string[][] = [
+        ['export', '--format', 'mmd', '--level', 'L9', '--root', root],
+        ['export', '--format', 'mmd', '--level', 'L2', '--root', root],
+        ['export', '--format', 'mmd', '--direction', 'RL', '--root', root],
+        ['export', '--format', 'mmd', '--max-nodes', '0', '--root', root],
+        ['export', '--format', 'mmd', '--max-nodes', 'abc', '--root', root],
+      ];
+      for (const args of cases) {
+        const { code } = await captureStdout(() => main(args, quietLogger));
+        expect(code, args.join(' ')).toBe(2);
+      }
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('L2 的层名不存在返回 2（用法错，不是崩溃）', async () => {
+    const root = makeMmdRepo();
+    try {
+      const { code } = await captureStdout(() =>
+        main(
+          ['export', '--format', 'mmd', '--level', 'L2', '--layer', 'nope', '--root', root],
+          quietLogger,
+        ),
+      );
+      expect(code).toBe(2);
+    } finally {
+      rmSync(scadaDir(root), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('export · --base 语义', () => {
   it('--base 没有 --current 时返回 2 并给出人话', async () => {
     const root = mkdtempSync(join(tmpdir(), 'scada-exportbase-'));

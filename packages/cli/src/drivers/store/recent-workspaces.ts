@@ -20,6 +20,8 @@ export interface WorkspaceSpec {
   readonly configPath: string | null;
   readonly tsconfigPath: string | null;
   readonly includeTests: boolean | null;
+  /** Python 导入根（相对 root）。旧 `recent-workspaces.json` 没有这个字段，按空数组处理。 */
+  readonly pythonPaths?: readonly string[];
 }
 
 export interface RecentWorkspace extends WorkspaceSpec {
@@ -64,6 +66,8 @@ function parseEntry(value: unknown): RecentWorkspace | null {
   const includeTests = record['includeTests'];
   const name = record['name'];
   const openedAt = record['openedAt'];
+  // 向后兼容：老文件没有 pythonPaths；有但格式不对也按空数组处理，不让一条缓存挡住启动。
+  const pythonPaths = readStringArray(record['pythonPaths']) ?? [];
 
   if (typeof root !== 'string' || root.trim() === '') return null;
   if (typeof projectType !== 'string' || !PROJECT_TYPES.has(projectType)) return null;
@@ -79,6 +83,7 @@ function parseEntry(value: unknown): RecentWorkspace | null {
     configPath,
     tsconfigPath,
     includeTests,
+    pythonPaths,
     name,
     openedAt,
   };
@@ -115,6 +120,7 @@ export function recordRecentWorkspace(spec: WorkspaceSpec): RecentWorkspace[] {
     configPath: spec.configPath,
     tsconfigPath: spec.tsconfigPath,
     includeTests: spec.includeTests,
+    pythonPaths: [...(spec.pythonPaths ?? [])],
     name: basename(root) || root,
     openedAt: new Date().toISOString(),
   };

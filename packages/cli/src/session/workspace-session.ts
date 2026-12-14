@@ -8,7 +8,7 @@
  * 变更流水线 → `change-pipeline`；监听接线 → `watch-coordinator`；上报导出 → `report-client`。
  */
 import { SnapshotBuilder, diffSnapshots } from '@code-scada/core';
-import type { Alert, LanguageAdapter, LayerProjection, PathMapping, PythonResolveOptions, RefLabel, Snapshot, StructuralDelta } from '@code-scada/core';
+import type { Alert, LanguageAdapter, LayerProjection, PathMapping, ProposalEvaluation, PythonResolveOptions, RefLabel, ResolvedConfig, Snapshot, StructuralDelta } from '@code-scada/core';
 import { detectGit } from '../drivers/git/repo.js';
 import type { GitStatus } from '../drivers/git/repo.js';
 import { readRefsInfo } from '../drivers/git/refs-info.js';
@@ -27,8 +27,16 @@ import { initialBaseline, readGitToken, syncGitBaseline } from './baseline-sync.
 import type { GitBaseline } from './baseline-sync.js';
 import { applyChangesTo, refreshTarget, resetBaselineTarget } from './change-pipeline.js';
 import type { ChangeTarget } from './change-pipeline.js';
-import { appendIntent, exportReportFor } from './report-client.js';
-import type { ExportedReport } from './report-client.js';
+import { appendIntent, exportMermaidFor, exportReportFor } from './report-client.js';
+import type {
+  ExportedMermaid,
+  ExportedReport,
+  MermaidExportOptions,
+  ReportExportOptions,
+  ReportSource,
+} from './report-client.js';
+import { exportSourceFor } from './export-port.js';
+import { ProposalSession } from './proposal-session.js';
 import { analyzeSnapshot, computeDiffFor, detectAliasDiagnostics, detectPythonDiagnostics, scanWorkspace } from './snapshot-loader.js';
 import type { RefDiff } from './snapshot-loader.js';
 import type { BaselineInfo, SessionOptions, SessionState, StateListener } from './session-contracts.js';
@@ -42,6 +50,7 @@ export type GitRefsInfo = RefsInfo;
 export type { ExportedReport };
 export class WorkspaceRuntime {
   readonly root: string;
+  readonly proposals: ProposalSession;
   private readonly logger: Logger;
   private readonly editorScheme: string;
   private readonly includeTestsOverride: boolean | null;
@@ -87,6 +96,15 @@ export class WorkspaceRuntime {
     this.python = options.pythonOptions ?? null;
     this.pythonPathList = options.pythonPaths ?? [];
     this.builder = new SnapshotBuilder();
+    // 预演只读内存态：闭包延迟取值，构造期 current/delta 还没就绪也无妨。
+    this.proposals = new ProposalSession({
+      root: options.root,
+      logger: options.logger,
+      snapshot: () => this.current,
+      config: () => this.config.resolved,
+      delta: () => this.delta,
+      onChanged: () => this.emit(),
+    });
   }
   static create(options: SessionOptions): WorkspaceRuntime {
     const runtime = new WorkspaceRuntime(options);
@@ -298,32 +316,24 @@ export class WorkspaceRuntime {
   gitRefs(): GitRefsInfo {
     return readRefsInfo(this.root);
   }
-  computeDiff(options: {
-    readonly baseRef: string;
-    readonly headRef: string;
-    readonly includeGraph?: boolean;
-  }): RefDiff {
+  computeDiff(options: { readonly baseRef: string; readonly headRef: string; readonly includeGraph?: boolean }): RefDiff {
     return computeDiffFor(this, { ...options, logger: this.logger });
   }
-  exportReport(options: {
-    readonly format: 'md' | 'json';
-    readonly scope: 'journal' | 'current';
-    readonly baseRef?: string | null;
-    readonly verbose?: boolean;
-  }): ExportedReport {
-    return exportReportFor(
-      {
-        delta: this.delta,
-        baselineLabel: this.baselineLabel,
-        samplingStats: this.samplingStats,
-        samplingInclude: this.sampling.include ?? [],
-        languages: this.sampling.languages,
-        projection: this.projection,
-        readJournal: () => this.readJournal(),
-        computeDiff: (input) => this.computeDiff(input),
-      },
-      options,
-    );
+  /** 快照 + 投影 + 告警 + 异变的只读视图：报告与 Mermaid 两条导出共用。 */
+  private exportSource(evaluation: ProposalEvaluation | null): ReportSource {
+    return exportSourceFor({
+      state: this.state,
+      evaluation,
+      readJournal: () => this.readJournal(),
+      computeDiff: (input) => this.computeDiff(input),
+    });
+  }
+  exportReport(options: ReportExportOptions): ExportedReport {
+    return exportReportFor(this.exportSource(null), options);
+  }
+  /** 极薄委托：`proposal` 决定用真实世界还是预演世界（渲染全在 core）。 */
+  exportMermaid(options: MermaidExportOptions): ExportedMermaid {
+    return exportMermaidFor(this.exportSource(this.proposals.resolve(options.proposal)), options);
   }
   /* ---------------------------------------------------------------- */
   /* 读状态                                                            */
@@ -343,27 +353,16 @@ export class WorkspaceRuntime {
       baseline: { label: this.baselineLabel, sha: this.baselineSha },
       diagnostics: this.diagnostics,
       samplingStats: this.samplingStats,
+      proposals: this.proposals.list(),
+      activeProposal: this.proposals.activeEvaluation(),
     };
   }
-  get git(): GitStatus {
-    return this.gitStatus;
-  }
-
+  get git(): GitStatus { return this.gitStatus; }
   get adapters(): readonly LanguageAdapter[] | undefined { return this.adapterRegistry; }
-
-  get samplingOptions(): SamplingOptions {
-    return this.sampling;
-  }
-
-  get resolvedConfig() {
-    return this.config.resolved;
-  }
-
+  get samplingOptions(): SamplingOptions { return this.sampling; }
+  get resolvedConfig(): ResolvedConfig { return this.config.resolved; }
   /** 给任意快照算投影与告警（`diff` 命令与 `/api/diff` 都要用）。 */
-  deriveFor(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
-    return this.derive(snapshot);
-  }
-
+  deriveFor(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } { return this.derive(snapshot); }
   onChange(listener: StateListener): () => void {
     this.listeners.add(listener);
     return () => {
@@ -372,6 +371,8 @@ export class WorkspaceRuntime {
   }
 
   private emit(): void {
+    // 磁盘源码可能刚变：激活方案的预演与进度必须跟着重算，否则进度条会永远停在旧数字。
+    this.proposals.refresh();
     const state = this.state;
     for (const listener of this.listeners) {
       try {

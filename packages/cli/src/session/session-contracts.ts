@@ -12,6 +12,7 @@ import type { GitStatus } from '../drivers/git/repo.js';
 import type { LanguageId } from '../shared/language-detect.js';
 import type { Logger } from '../shared/log.js';
 import type { SamplingOptions, SamplingStats } from '../shared/sampling.js';
+import type { ActiveProposalState, ProposalSummary } from './proposal-session.js';
 
 export interface SessionOptions {
   /** 采样根绝对路径。 */
@@ -56,6 +57,10 @@ export interface SessionState {
   readonly diagnostics: readonly string[];
   /** 采样边界统计（report 头部用）；老服务工作区缺省 null。 */
   readonly samplingStats: SamplingStats | null;
+  /** 已保存的拟修改方案摘要（顶栏胶囊 / `GET /api/proposals` 用）。 */
+  readonly proposals: readonly ProposalSummary[];
+  /** 激活态的完整预演；未激活为 null。 */
+  readonly activeProposal: ActiveProposalState | null;
 }
 
 export type StateListener = (state: SessionState) => void;

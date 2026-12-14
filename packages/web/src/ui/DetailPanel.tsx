@@ -262,6 +262,18 @@ function FileDetail({
   );
 
   if (file === undefined) {
+    // 预演态里点"✕ 拟删"幽灵节点会走到这里：它是**虚拟世界**里已经删掉的文件，
+    // 说清楚比报错重要——否则用户会以为画布挂了。
+    const planned = state.proposalOverlay?.fileStatus[path];
+    if (planned === 'plan-remove') {
+      return (
+        <div className="body empty">
+          拟删除：{path}
+          <br />
+          这份方案生效后该文件将被删除（尚未真正删除，编辑器里还在）。
+        </div>
+      );
+    }
     return <div className="body empty">文件不在当前快照里：{path}</div>;
   }
 

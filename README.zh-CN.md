@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-405%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-501%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -18,7 +18,7 @@
 
 <img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 层间态势总览" width="100%" />
 
-<sub><em>Code SCADA 正在监视自身四包十四层的单向架构（<code>85 个文件</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
+<sub><em>Code SCADA 正在监视自身四包十四层的单向架构（<code>115 个文件</code> · <code>14 层</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
 
 </div>
 
@@ -63,6 +63,8 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 - **零配置开箱即用 + 可选 `scada.yaml`**：没有配置文件时自动按目录推导分层，并开启内置稳态观测（运行时循环依赖与大文件阈值）；放入 `scada.yaml` 后即可开启自定义分层、跨层白名单/禁区与 `fileKinds` 职责检查。
 - **Python 3 静态 AST（WASM 懒加载）**：通过 `--lang python` / `--lang ts,python`（或 `scada.yaml` 的 `sampling.languages`）启用。Python 文件完全在进程内由按需加载的 Tree-sitter WASM 解析，纯 TS 仓库永不加载 WASM 二进制。支持可重复 `--python-path <dir>`、从 `pyproject.toml`（`[tool.pyright]`、`[tool.setuptools.packages.find]`、`[tool.pytest.ini_options]`）与 `pyrightconfig.json`（`extraPaths` 及 `executionEnvironments[].extraPaths`）自动发现源码根，识别常规 `src/` 布局与 PEP 420 命名空间包。`if TYPE_CHECKING:` 内导入判定为 `typeOnly`；函数/类方法体内的导入标记 `deferred: true`——仍会触发跨层红灯，但默认不进入 `noCycles`，仅当 `rules.deferredCycles: true` 时才参与环检测。Python 源码根失配会输出可操作诊断；Git 历史对比使用该 commit 自身的 `pyproject.toml` / `pyrightconfig.json` 解析 Python 边，并以 `--python-path` / `python.sourceRoots` 隔离历史缓存指纹。
 - **极薄 Electron 桌面端（`packages/desktop`，<150 行）**：`pnpm desktop` 打开原生窗口，欢迎页提供系统文件夹选择器、项目类型（`Auto / TS / Python / Mixed`）、Scope 与最近项目，并复用同一套本地服务与 Web 大屏。顶栏胶囊可在不重启服务的情况下热切换工作区。`packages/web` 保持零 Electron 耦合：桌面壳只注入通用 `window.__CODE_SCADA_HOST__` 能力桥。
+- **拟修改蓝图预演与落地对账（v0.7）**：把架构改动写成一**份数据**而不是代码——六类声明式原子操作（`addFiles` / `removeFiles` / `moveFiles` / `modifyFiles` / `addEdges` / `removeEdges`），其中 `moveFiles` 会自动重写上下游的全部入边与出边。Code SCADA 把方案套在**纯内存虚拟快照**上，在你动第一行代码之前就重跑完整的 `AlertEngine`：预演跨层红灯、新环与“将被消除的既有告警”，并对补丁做幻觉自检（“文件 `X` 不存在”直接列出来，不静默成功）。大屏用 ISA-101 虚线叠加：拟增青色、拟改/拟移靛蓝、拟删玫红；**而一条真正违规的拟增边仍是红色粗实线，压过任何 plan 样式**。右侧面板给出 **Plan vs. Reality** 落地进度条（已落地 / 待落码 / 计划外）、按规则的告警差异与 JSON 粘贴导入。方案落在用户级状态目录，目标仓库零写入。
+- **确定性 Mermaid（`.mmd`）导出与跨 AI 审阅（v0.7）**：四档粒度导出逐字节可复现的 Mermaid——`impact`（种子 = 异变 ∪ 告警 ∪ 拟修改，向外扩 1 跳，大仓省 Token 的默认档）、`L1`（层间拓扑）、`L2`（单层子目录 + 边界参考节点）、`all`（全量，按“拟修改 > 红灯 > 异变 > 路径序”软截断）。节点与子图 ID 一律自动生成（`n1…nk`、`sg1…sgm`），因此含 `end`、`[1]`、引号的路径永远炸不了语法；标签统一转义；红灯/拟增边带精确 `linkStyle` 索引。每次导出都带 `%%` 头注释（仓名/语言/基线 + 异变摘要 + 红灯清单），让审阅模型拿到的是架构上下文而不是一张裸图。顶栏 `MMD ▾` 提供实时预览、Token 估算、一键复制带 ```` ```mermaid ```` 围栏的文本与 `.mmd` 下载。
 
 ---
 
@@ -76,7 +78,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 
 ### 仓库全景双层嵌套图（`层 > 子目录 > 文件`）
 
-Code SCADA 自扫本仓库全部 4 个包、14 个架构层、85 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
+Code SCADA 自扫本仓库全部 4 个包、14 个架构层、115 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
 
 <img src="./docs/assets/panorama-all.png" alt="Code SCADA 仓库全景架构图" width="100%" />
 
@@ -158,6 +160,10 @@ cd Code_Scada
 pnpm install
 pnpm build
 
+# 0) 可选：把 CLI 注册进 PATH（之后在任意目录、任意兄弟仓库、任意 git worktree 里
+#    直接敲 `code-scada`，不必再硬编码仓库路径）
+pnpm --filter @code-scada/cli link --global
+
 # 1) 监视任意本地 TypeScript 仓库（零配置即可启动）
 node packages/cli/dist/bin.js dev --root /path/to/your-ts-repo
 
@@ -170,6 +176,9 @@ node packages/cli/dist/bin.js dev --root /path/to/monorepo --scope src/features/
 # 4) 或启动 Electron 桌面端（欢迎选仓 / 最近项目 / 热切换）
 pnpm desktop
 pnpm desktop -- --root /path/to/your-repo
+
+# 5) 或取一次只读快照（不占端口、不挂监听、不弹浏览器，退出码恒为 0）
+code-scada state --root . --json
 ```
 
 浏览器打开 **[http://127.0.0.1:6205](http://127.0.0.1:6205)**，修改并保存任意源码文件即可看到大屏与计数器实时刷新。
@@ -193,18 +202,24 @@ node packages/cli/dist/bin.js dev --root /path/to/mixed-repo --lang ts,python --
 ## CLI 命令
 
 ```bash
-code-scada dev    [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
-code-scada diff   <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
-code-scada report --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada export [--format md|json] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada mcp    [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada dev     [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--scope <dir>]... [--tsconfig <path>] [--port <n>] [--config <path>] [--include-tests] [--no-open] [--mcp]
+code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests] [--json]
+code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
+code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
+code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--no-activate] [--json]
+code-scada export  [--format md|json|mmd] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
+                   [--level L1|L2|all|impact] [--layer <name>] [--direction LR|TB] [--include-type-only] [--include-external] [--no-header] [--max-nodes <n>]
+                   [--proposal active|none|<id>]
+code-scada mcp     [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests]
 ```
 
 - **`dev`**：启动目录监听、本地 HTTP/WS 服务（默认端口 `6205`）与静态前端托管；传 `--mcp` 时只跑 MCP stdio，不起 HTTP。
+- **`state`**：一次性**只读**全量态快照：打印层态势、**全部存量告警（按规则分项 `counts.alertsByRule`）**、解析**诊断**与异变摘要后立即退出。不占端口、不挂 `fs.watch`、不弹浏览器。`--json` 的输出与 MCP `get_architecture_state` **同源**——存量红灯不会被误当成“本次异变”，`tsconfig` 别名没加载也绝不会伪装成干净仓库。无论告警多少，退出码**恒为 `0`**。
 - **`diff <base> [head]`**：纯内存对比两个 Git ref（省略 `head` 时与当前工作区对比），完全不碰工作区文件。
 - **`report`**：上报主观意图；自动探测匹配同仓库 `localRoot` 的运行中 `dev` 服务（触发大屏实时推送），未检测到则直接写用户级状态目录的 `journal.jsonl`。
-- **`export`**：导出 Journal 历史记录，或加 `--current` 导出当刻异变（支持配合 `--base <ref>` 指定基线与 `md` / `json` 格式）。依赖默认按 `(from, to)` 聚合为 `[value]` / `[type]` / `[value+type]` 并省去合法跨层噪声，传 `--verbose` 可恢复跨层明细，报告头部附带采样边界与触及层分布。
-- **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。
+- **`propose --file <path|->`**：保存一份声明式方案并**立即预演**（JSON 从文件读，`-` 表示 stdin）。探测到同仓库运行中的 `dev` / 桌面端就热推大屏实时预览，否则本地落盘并求值。打印拟增/改/删数量、**预演新增红灯与新环**、补丁幻觉自检警告与落地进度。预演红灯再多也不改退出码（零门禁）。
+- **`export`**：导出 Journal 历史记录、当刻异变（`--current`，可配 `--base <ref>`），或**确定性 Mermaid 图**（`--format mmd`）。Markdown/JSON 报告默认按 `(from, to)` 聚合为 `[value]` / `[type]` / `[value+type]` 并省去合法跨层噪声，传 `--verbose` 恢复跨层明细，头部附带采样边界与触及层分布。Mermaid 支持 `--level L1|L2|all|impact`（默认 `L1`）、`--layer <name>`（`L2` 必填）、`--direction LR|TB`、`--include-type-only`、`--include-external`、`--no-header`、`--max-nodes <n>`，以及 `--proposal active|none|<id>` 导出预演世界而非真实世界。
+- **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。省略 `--root` 时是**零扫描空态启动**，因此一个长驻 MCP 进程可同时服务多个项目与多个 git worktree——由 Agent 调用 `open_workspace` 切仓。
 - **大仓用法（`--scope` / `--tsconfig`）**：将 `--root` 指向项目根（保住 `tsconfig` 的 `paths`），再配合 `--scope <dir>`（可重复或逗号分隔）将采样限定到目标子树；如需指定特定配置文件可传 `--tsconfig <path>`（都不传时从 `--root` 向上查找并在 `.git` 处停止）。
 - **语言参数（`--lang` / `--python-path`）**：`--lang auto|ts|python|ts,python` 覆盖自动语言探测；`--python-path <dir>` 可重复或逗号分隔，用于追加相对 `--root` 的 Python 导入根，并参与 Git 快照缓存指纹隔离。
 - **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数 / `--root` / `--lang` 错误、`1` 内部异常。
@@ -307,16 +322,25 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 {
   "mcpServers": {
     "code-scada": {
-      "command": "node",
-      "args": ["/path/to/Code_Scada/packages/cli/dist/bin.js", "mcp", "--root", "/path/to/your-ts-repo"]
+      "command": "code-scada",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-提供两个标准工具：
-- `get_architecture_state`：刷新内存快照并返回精简的层态势、告警列表与当前异变。
-- `report_change`：刷新快照并将 `{ feature, measures, notes?, actor? }` 与当刻 `StructuralDelta` 绑定追加进用户级状态目录的 `journal.jsonl`。
+> **一个实例，多个项目**：省略 `--root` 时 MCP 以**零扫描空态**启动，因此一个长驻进程可以同时服务多个项目、以及同一个仓库的多个 git worktree。Agent 通过 `open_workspace` 切仓；在切仓之前，其余工具都会返回清晰的 `isError` 明确提示这一点。若希望启动即打开某个目录，传 `--root <dir>`（或使用 `dev --mcp`），之后仍可随时切换。
+
+提供六个标准工具：
+
+| 工具 | 作用 |
+|---|---|
+| `open_workspace` | 打开/切换工作区：`root`（必填）、`projectType?`、`scope?`、`configPath?`、`tsconfigPath?`、`pythonPaths?`、`includeTests?`。路径或配置非法时返回 `isError`，且**不破坏先前已打开的仓库**。 |
+| `get_architecture_state` | 先与磁盘刷新，再返回精简层态势、**全部存量告警及按规则分项计数（`counts.alertsByRule`）**、解析**诊断 `diagnostics`**（别名未加载 / Python 源码根失配）、当前 `StructuralDelta` 与方案摘要。 |
+| `report_change` | 将 `{ feature, measures, notes?, actor? }` 与当刻 `StructuralDelta` 绑定，追加进**用户级状态目录**的 `journal.jsonl`（对目标仓库零写入）。 |
+| `export_mermaid` | 返回确定性 `.mmd` 文本：`level`、`layer?`、`direction?`、`includeTypeOnly?`、`includeExternal?`、`includeHeader?`、`maxNodes?`、`proposal?`（`active` / `none` / 方案 id）。 |
+| `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`ops`、`mode?: replace\|merge`、`activate?`）；返回预演 `alertsRaised` / `alertsCleared` / `cyclesAdded`、补丁 `warnings` 与落地 `progress`。 |
+| `clear_proposal` | 退出预演；带 `{ id, delete: true }` 时连同方案文件一起删除。 |
 
 ---
 
@@ -324,14 +348,22 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot` 与 `editorScheme`；尚未选仓时返回 `{ "empty": true }` |
+| `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot`、`editorScheme`，以及 `proposals` 摘要与 `activeProposal`（预演态 + 进度）；尚未选仓时返回 `{ "empty": true }` |
 | `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表（欢迎态 `active: null`） |
-| `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, includeTests? }`，返回 `{ active, recent, state }` |
+| `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, pythonPaths?, includeTests? }`，返回 `{ active, recent, state }` |
 | `GET` | `/api/git/refs` | 分支 / tag / 最近 30 条 commit / 解析后的 GitHub HTTPS 地址（非 GitHub 为 `null`） |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
 | `GET` | `/api/journal` | 查询 `journal.jsonl` 中的历史意图与异变记录 |
 | `POST` | `/api/journal` | 上报 `{ feature, measures, notes?, actor? }` 并自动绑定当刻 `StructuralDelta`（返回 `201`） |
 | `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | 导出 Markdown 或 JSON 报告（带附件下载头） |
+| `GET` | `/api/export?format=mmd&level=L1\|L2\|all\|impact&layer=<name>&proposal=active\|none\|<id>&meta=1` | 导出确定性 `.mmd`（`text/plain` + 附件头）；`meta=1` 返回 JSON 指标（`code`、节点/边/行数、`estimatedTokens`、`truncated`）供浮层实时预览 |
+| `GET` | `/api/proposals` | `{ activeId, proposals }` — 方案摘要（计数 + 是否激活） |
+| `POST` | `/api/proposals` | 创建/替换方案：`{ proposal, activate? }` → `201 { proposal, evaluation, progress }` |
+| `PATCH` | `/api/proposals/:id` | 增量合并 `ops` 与/或更新 `title`/`summary` → `200 { proposal, evaluation, progress }` |
+| `POST` | `/api/proposals/:id/activate` | 激活预演 → `200 { activeId, evaluation, progress }` |
+| `POST` | `/api/proposals/deactivate` | 退出预演 → `200 { activeId: null }` |
+| `DELETE` | `/api/proposals/:id` | 删除方案 → `200 { deleted, activeId }` |
+| `GET` | `/api/proposals/:id/progress` | 落地对账进度（已落地 / 待落码 / 计划外） |
 | `POST` | `/api/baseline/reset` | 将当前基线重置为此刻工作区快照 |
 | `GET` | `/api/health` | 健康检查（`{ "ok": true }`） |
 | `WS` | `/ws` | 连接后推送全量初始态，文件变化或收到上报后实时推送更新 |
@@ -364,7 +396,8 @@ packages/
 ## 路线图与边界
 
 ### 当前进展与规划
-- **v0.6（当前）**：TypeScript AST + Python 3.12 静态 AST（按需加载 Tree-sitter WASM）；`--lang` / `--python-path`；`pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` 源码根发现；`TYPE_CHECKING` 与延迟导入语义；Python 感知的 Git 历史对比与缓存指纹隔离；<150 行 Electron 桌面端（欢迎选仓、最近项目、顶栏工作区热切换）。
+- **v0.7（当前）**：**拟修改蓝图预演与落地对账** —— 六类声明式原子操作、纯内存虚拟快照 + 完整 `AlertEngine` 重跑（跨层违规 / 新环 / 被消除告警）、补丁幻觉自检、ISA-101 虚线 plan 叠加（红灯实线压过任何 plan 样式）、Plan vs. Reality 落地进度、JSON 粘贴导入，以及 CLI / HTTP / MCP 三通道（`propose`、`/api/proposals*`、`propose_changes` / `clear_proposal`）。**确定性 Mermaid 导出** —— 四档粒度（`impact` / `L1` / `L2` / `all`）、逐字节可复现、自动 ID 与转义标签、`%%` 架构与告警头、精确 `linkStyle`，以及顶栏 `MMD ▾` 实时预览 + Token 估算 + 一键复制带围栏文本。另加 **`code-scada state`**（一次性只读快照，含 `alertsByRule` + `diagnostics`）与 **MCP 动态切仓**（`open_workspace`、零扫描空态启动、`pythonPaths` 感知的重开）。
+- **v0.6（已完成）**：TypeScript AST + Python 3.12 静态 AST（按需加载 Tree-sitter WASM）；`--lang` / `--python-path`；`pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` 源码根发现；`TYPE_CHECKING` 与延迟导入语义；Python 感知的 Git 历史对比与缓存指纹隔离；<150 行 Electron 桌面端（欢迎选仓、最近项目、顶栏工作区热切换）。
 - **M1（已完成）**：ISA-101 L1/L2/L3/全景界面、ELK 走线、子树 scope、tsconfig 重基/别名诊断、聚合边报告、按层大文件阈值、`fs.watch` + WebSocket 遥测、零工作区写入缓存、纯内存 Git 历史对比、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
 - **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取。
 
@@ -381,7 +414,7 @@ packages/
 pnpm install
 pnpm build       # 构建 core / web (Vite + 清理校验) / cli / desktop，并拷贝静态资源进 cli/dist/web
 pnpm typecheck   # 对四个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（38 文件 / 405 用例通过）
+pnpm test        # 运行 Vitest 全量单测（44 文件 / 501 用例通过）
 pnpm desktop     # 启动 Electron 桌面端
 pnpm desktop:dev # 先构建全部包，再启动桌面端
 ```

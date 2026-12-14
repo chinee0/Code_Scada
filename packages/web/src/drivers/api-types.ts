@@ -6,8 +6,13 @@
  * 一旦后端改字段，`tsc` 不会替我们报错——所以每个字段只用一次，别扩散。
  */
 
-export type Signal = 'red' | 'added' | 'changed' | 'amber' | 'normal';
+import type {
+  ApiActiveProposal,
+  ApiProposalOverlay,
+  ApiProposalSummary,
+} from './proposal-types';
 
+export type Signal = 'red' | 'added' | 'changed' | 'amber' | 'normal';
 /** 工作区项目类型：仅用于展示与后续适配器路由；当前扫描器按 sampling.languages 决定实际语言。 */
 export type ProjectType = 'auto' | 'ts' | 'python' | 'mixed';
 
@@ -125,6 +130,9 @@ export interface ApiDelta {
   readonly declsAdded: readonly { path: string; kind: string; name: string; line: number | null }[];
   readonly edgesAdded: readonly ApiEdgeChange[];
   readonly alertsRaised: readonly ApiAlert[];
+  /** 预演/历史对比里"被消除的告警"（真实基线对比通常为空）。 */
+  readonly alertsCleared?: readonly ApiAlert[];
+  readonly cyclesAdded?: readonly { readonly scope: string; readonly members: readonly string[] }[];
 }
 
 export interface ApiGitStatus {
@@ -156,6 +164,15 @@ export interface ApiState {
   readonly baseline: { readonly label: { kind: string; ref?: string }; readonly sha: string | null };
   /** 采样/解析层面的可操作提示（如"疑似路径别名未加载"）。 */
   readonly diagnostics?: readonly string[];
+  /** 已保存的拟修改方案摘要（顶栏 `拟修改 · N` 用）。 */
+  readonly proposals?: readonly ApiProposalSummary[];
+  /** 激活态的完整预演；未激活时为 null。 */
+  readonly activeProposal?: ApiActiveProposal | null;
+  /**
+   * 仅"预演生效态"带：图构建器直接读它决定节点/边的 `plan-*` 标注。
+   * 真实态没有这个字段，所以画布代码不需要关心"现在是不是预演"。
+   */
+  readonly proposalOverlay?: ApiProposalOverlay | null;
 }
 
 export interface ApiRefEntry {

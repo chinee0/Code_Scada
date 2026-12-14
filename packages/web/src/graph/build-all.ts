@@ -22,6 +22,7 @@ import {
   subdirOf,
 } from './grouping';
 import type { GraphModel, GraphNode, GraphOptions } from './model';
+import { ghostFiles, ghostNode } from './proposal-overlay';
 
 export function buildAllFilesGraph(state: ApiState, options: GraphOptions): GraphModel {
   const counters = fileAlertCounts(state);
@@ -38,10 +39,12 @@ export function buildAllFilesGraph(state: ApiState, options: GraphOptions): Grap
 
   const containers: GraphNode[] = [];
   const files: GraphNode[] = [];
+  const baseByLayer = new Map<string, string>();
 
   for (const [layerName, members] of [...byLayer.entries()].sort((a, b) => compareIds({ id: a[0] }, { id: b[0] }))) {
     const layerContainerId = `layer:${layerName}`;
     const base = commonDir(members);
+    baseByLayer.set(layerName, base);
 
     const dirs = new Map<string, string[]>();
     for (const path of members) {
@@ -101,6 +104,29 @@ export function buildAllFilesGraph(state: ApiState, options: GraphOptions): Grap
     });
   }
 
+  // 拟删幽灵节点：挂回原层的子目录块（拿不到就挂层块；层已经整个消失就补一个"拟删"层块）。
+  const containerIds = new Set(containers.map((node) => node.id));
+  for (const ghost of ghostFiles(state)) {
+    const layerName = ghost.layer ?? '（拟删）';
+    const layerContainerId = `layer:${layerName}`;
+    if (!containerIds.has(layerContainerId)) {
+      containers.push({
+        id: layerContainerId,
+        label: `${layerName} · 拟删`,
+        kind: 'layer',
+        parent: null,
+        signal: 'normal',
+        planStatus: 'plan-remove',
+        meta: { ...EMPTY_META(), files: 0 },
+      });
+      containerIds.add(layerContainerId);
+    }
+    const subdir = subdirOf(ghost.path, baseByLayer.get(layerName) ?? '');
+    const candidate = dirNodeId(layerName, subdir);
+    const parent = containerIds.has(candidate) ? candidate : layerContainerId;
+    files.push(ghostNode(state, ghost, parent));
+  }
+
   const all = new Set(state.snapshot.files.map((file) => file.path));
   const edges = mergeFileEdges(fileEdgeDrafts(state, all, options.includeTypeOnly), options.includeTypeOnly);
 
@@ -108,7 +134,10 @@ export function buildAllFilesGraph(state: ApiState, options: GraphOptions): Grap
   let finalNodes = allNodes;
   if (options.onlyChanged) {
     const visible = new Set<string>();
-    for (const node of files) if (node.signal !== 'normal') visible.add(node.id);
+    // 拟修改节点没有 signal，但预演时它是最该被看见的：不能被"仅看异变"吞掉。
+    for (const node of files) {
+      if (node.signal !== 'normal' || node.planStatus !== undefined) visible.add(node.id);
+    }
     const result: GraphNode[] = [];
     for (const node of allNodes) {
       if (node.kind === 'file' && !visible.has(node.id)) continue;

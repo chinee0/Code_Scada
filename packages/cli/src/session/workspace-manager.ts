@@ -72,6 +72,7 @@ export class WorkspaceManager {
           configPath: null,
           tsconfigPath: null,
           includeTests: options.initialRuntime.samplingOptions.includeTests,
+          pythonPaths: options.initialRuntime.samplingOptions.pythonPaths ?? [],
         };
       this.spec = initialSpec;
       this.bindRuntime(options.initialRuntime);
@@ -114,6 +115,8 @@ export class WorkspaceManager {
       tsconfigPath: spec.tsconfigPath,
       includeTests: spec.includeTests,
       projectType: spec.projectType,
+      // 切仓后仍要能解析 Python 相对导入，否则同一实例在 TS/Python 仓之间切换会"半瞎"。
+      pythonPaths: spec.pythonPaths ?? [],
       logger: this.logger,
     });
     if (seq !== this.switchSeq) {
@@ -222,6 +225,21 @@ export class WorkspaceManager {
       throw new WorkspaceSwitchError('includeTests 必须是布尔值或 null');
     }
 
+    if (
+      input.pythonPaths !== undefined &&
+      (!Array.isArray(input.pythonPaths) ||
+        input.pythonPaths.some((item) => typeof item !== 'string'))
+    ) {
+      throw new WorkspaceSwitchError('pythonPaths 必须是字符串数组');
+    }
+    const pythonPaths = [
+      ...new Set(
+        (input.pythonPaths ?? [])
+          .map((item) => item.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''))
+          .filter((item) => item !== ''),
+      ),
+    ];
+
     return {
       root,
       projectType: rawType as ProjectType,
@@ -229,6 +247,7 @@ export class WorkspaceManager {
       configPath: configPath === null ? null : resolve(root, configPath),
       tsconfigPath: tsconfigPath === null ? null : resolve(root, tsconfigPath),
       includeTests,
+      pythonPaths,
     };
   }
 }

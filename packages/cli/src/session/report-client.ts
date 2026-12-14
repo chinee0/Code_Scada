@@ -8,7 +8,17 @@
  * 探测必须核对 `localRoot`：6205 上很可能挂着另一个项目的 dev，盲投过去会静默污染那边的日志。
  */
 
-import type { LayerProjection, RefLabel, StructuralDelta } from '@code-scada/core';
+import { MermaidError, renderMermaid } from '@code-scada/core';
+import type {
+  Alert,
+  LayerProjection,
+  MermaidLevel,
+  MermaidResult,
+  ProposalEvaluation,
+  RefLabel,
+  Snapshot,
+  StructuralDelta,
+} from '@code-scada/core';
 
 import { appendJournalEntry, normalizeJournalInput, readJournalEntries } from '../drivers/store/journal.js';
 import type { JournalEntry } from '../drivers/store/journal.js';
@@ -124,11 +134,18 @@ export function appendIntent(input: {
 export interface ReportSource {
   readonly delta: StructuralDelta;
   readonly baselineLabel: RefLabel;
+  /** Mermaid 导出要用的当前快照（异变只描述"变了什么"，画图要的是"现在长什么样"）。 */
+  readonly snapshot: Snapshot;
+  readonly alerts: readonly Alert[];
+  /** 仓名，只进顶部注释；空串表示未命名。 */
+  readonly repoName: string;
   /** 报告头部要用的元信息（采样边界 / 触及层投影）。 */
   readonly samplingStats: SamplingStats | null;
   readonly samplingInclude: readonly string[];
   readonly languages?: readonly LanguageId[] | undefined;
   readonly projection: LayerProjection | null;
+  /** 拟修改预演（激活或指定方案时给）；`null`/省略表示只导真实代码。 */
+  readonly evaluation?: ProposalEvaluation | null;
   readJournal(): readonly unknown[];
   computeDiff(options: { readonly baseRef: string; readonly headRef: string }): {
     readonly delta: StructuralDelta;
@@ -141,6 +158,81 @@ export interface ExportedReport {
   readonly body: string;
 }
 
+/** Mermaid 导出参数：CLI / HTTP / MCP 三个入口共用同一份形状。 */
+export interface MermaidExportOptions {
+  readonly level: MermaidLevel;
+  readonly layer?: string | null;
+  readonly direction: 'LR' | 'TB';
+  readonly includeTypeOnly: boolean;
+  readonly includeExternal: boolean;
+  readonly includeHeader: boolean;
+  readonly maxNodes: number;
+  /** `active`（默认）| `none` | 方案 id。 */
+  readonly proposal?: string;
+}
+
+/** md/json 报告导出参数（形态与 v0.6 一致，只是被提到命名类型）。 */
+export interface ReportExportOptions {
+  readonly format: 'md' | 'json';
+  readonly scope: 'journal' | 'current';
+  readonly baseRef?: string | null;
+  readonly verbose?: boolean;
+}
+
+export interface ExportedMermaid {
+  readonly filename: string;
+  readonly result: MermaidResult;
+}
+
+function baselineText(label: RefLabel): string {
+  if (label.kind === 'git') return label.ref;
+  if (label.kind === 'baseline') return label.name;
+  return '工作区';
+}
+
+/**
+ * 导出 Mermaid：只做"取内存态 → 调 core → 定文件名"。
+ *
+ * 渲染本身是 core 的纯函数（零 I/O、逐字节确定），所以这里没有任何模板逻辑；
+ * 参数非法或层不存在由 `MermaidError` 冒泡，宿主统一翻译成退出码 2 / 400 / `isError`。
+ */
+export function exportMermaidFor(
+  source: ReportSource,
+  options: MermaidExportOptions,
+): ExportedMermaid {
+  // `none` 强制只看真实代码；否则用预演快照（虚拟世界）+ 叠加态标注。
+  const evaluation = options.proposal === 'none' ? null : source.evaluation ?? null;
+  const snapshot = evaluation === null ? source.snapshot : evaluation.virtualSnapshot;
+  const projection = evaluation === null ? source.projection : evaluation.virtualProjection;
+  const alerts = evaluation === null ? source.alerts : evaluation.virtualAlerts;
+  const delta = evaluation === null ? source.delta : evaluation.delta;
+  if (projection === null) {
+    throw new MermaidError('当前没有层投影（尚未扫描到任何源文件），无法导出 Mermaid');
+  }
+
+  const layer = options.layer ?? null;
+  const result = renderMermaid({
+    snapshot,
+    projection,
+    alerts,
+    delta,
+    repoName: source.repoName,
+    baselineLabel: baselineText(source.baselineLabel),
+    ...(source.languages === undefined ? {} : { languages: source.languages }),
+    ...(evaluation === null ? {} : { proposal: evaluation.overlay }),
+    options: {
+      level: options.level,
+      ...(layer === null || layer === '' ? {} : { layer }),
+      direction: options.direction,
+      includeTypeOnly: options.includeTypeOnly,
+      includeExternal: options.includeExternal,
+      includeHeader: options.includeHeader,
+      maxNodes: options.maxNodes,
+    },
+  });
+  return { filename: `code-scada-${options.level}.mmd`, result };
+}
+
 /**
  * 导出报告：`current` 出当刻异变（可用 `baseRef` 指定对比基准），其余出 journal 存档。
  *
@@ -149,12 +241,7 @@ export interface ExportedReport {
  */
 export function exportReportFor(
   source: ReportSource,
-  options: {
-    readonly format: 'md' | 'json';
-    readonly scope: 'journal' | 'current';
-    readonly baseRef?: string | null;
-    readonly verbose?: boolean;
-  },
+  options: ReportExportOptions,
 ): ExportedReport {
   const contentType =
     options.format === 'json' ? 'application/json; charset=utf-8' : 'text/markdown; charset=utf-8';

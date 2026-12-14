@@ -92,6 +92,9 @@ export function useVersionCompare(input: {
             projection: body.head.projection ?? base.projection,
             alerts: body.head.alerts ?? [],
             delta: body.delta,
+            // 版本对比与拟修改严格互斥：对比态绝不带叠加标注，否则两条"变化"会重叠成一团。
+            activeProposal: null,
+            proposalOverlay: null,
           },
         });
         setDiffSummary({ title: commit.shortSha, summary: body.delta.summary });

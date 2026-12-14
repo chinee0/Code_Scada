@@ -9,6 +9,7 @@ import type { ApiState } from '../drivers/api-types';
 
 import { addedFiles, changedFiles, compareIds, layerAlertCounts, signalFor } from './grouping';
 import type { GraphEdge, GraphModel, GraphNode, GraphOptions } from './model';
+import { layerEdgePlans, layerPlanStatus, layerPlans, planCountTotal } from './proposal-overlay';
 
 /* ------------------------------------------------------------------ */
 /* L1                                                                  */
@@ -18,6 +19,8 @@ export function buildLayerGraph(state: ApiState, options: GraphOptions): GraphMo
   const { red, amber } = layerAlertCounts(state);
   const changed = changedFiles(state);
   const added = addedFiles(state);
+  const plansByLayer = layerPlans(state);
+  const pairPlans = layerEdgePlans(state);
 
   const layerOf = new Map<string, string>();
   for (const file of state.snapshot.files) {
@@ -39,7 +42,13 @@ export function buildLayerGraph(state: ApiState, options: GraphOptions): GraphMo
   let nodes: GraphNode[] = state.projection.layers.map((layer) => {
     const redCount = red.get(layer.name) ?? 0;
     const amberCount = amber.get(layer.name) ?? 0;
-    const label = `${layer.name} · ${layer.files.length} 文件${redCount > 0 ? ` · ${redCount} 红` : ''}`;
+    // 预演红灯已经算进 `state.alerts`（生效态用的是虚拟告警），这里只需再叠"拟"的处数。
+    const plans = plansByLayer.get(layer.name);
+    const planCount = plans === undefined ? 0 : planCountTotal(plans);
+    const planStatus = layerPlanStatus(plans);
+    const label = `${layer.name} · ${layer.files.length} 文件${redCount > 0 ? ` · ${redCount} 红` : ''}${
+      planCount > 0 ? ` · 拟${planCount}` : ''
+    }`;
     return {
       id: `layer:${layer.name}`,
       label,
@@ -51,6 +60,7 @@ export function buildLayerGraph(state: ApiState, options: GraphOptions): GraphMo
         changed: touchedChanged.has(layer.name),
         amber: amberCount,
       }),
+      ...(planStatus === undefined ? {} : { planStatus }),
       meta: {
         files: layer.files.length,
         loc: layer.loc,
@@ -70,7 +80,7 @@ export function buildLayerGraph(state: ApiState, options: GraphOptions): GraphMo
 
   const keep = new Set(nodes.map((node) => node.id));
   const edges: GraphEdge[] = state.projection.layerEdges
-    .map((edge) => {
+    .map((edge): GraphEdge | null => {
       // L1 只画**跨层**依赖。同层内部边（`from === to`）在右侧面板与 L2 子图里看，
       // 挂到每个健康层头顶就是一圈没意义的自环——既占地方，又让人以为出了问题。
       if (edge.from === edge.to) return null;
@@ -87,15 +97,22 @@ export function buildLayerGraph(state: ApiState, options: GraphOptions): GraphMo
       );
       // L1 的聚合边不分 type-only（聚合层面区分没有意义），总数就是全部。
       if (!options.includeTypeOnly && edge.runtime === 0) return null;
+      const pair = pairPlans.get(`${edge.from}\u0000${edge.to}`);
+      const planAdd = pair?.add ?? 0;
+      const planRemove = pair?.remove ?? 0;
+      const planSuffix = planAdd > 0 ? ` · +${planAdd} 拟` : planRemove > 0 ? ` · -${planRemove} 拟` : '';
+      // 预演新增的跨层边若同时是红灯，`signal` 仍是 red —— 样式层会让红盖过 plan-add。
+      const planStatus = planAdd > 0 ? ('plan-add' as const) : planRemove > 0 ? ('plan-remove' as const) : null;
       return {
         id: `edge:${edge.from}->${edge.to}`,
         source: `layer:${edge.from}`,
         target: `layer:${edge.to}`,
-        signal: signalFor({ red: edgeRed, added: false, changed: isChanged, amber: edgeAmber }),
-        label: `${edge.total}${edgeRed > 0 ? ` · 红${edgeRed}` : ''}`,
+        signal: signalFor({ red: edgeRed, added: planAdd > 0, changed: isChanged, amber: edgeAmber }),
+        label: `${edge.total}${edgeRed > 0 ? ` · 红${edgeRed}` : ''}${planSuffix}`,
         total: edge.total,
         runtime: edge.runtime,
         typeOnly: edge.typeOnly,
+        ...(planStatus === null ? {} : { planStatus }),
       };
     })
     .filter((edge): edge is GraphEdge => edge !== null && keep.has(edge.source) && keep.has(edge.target))

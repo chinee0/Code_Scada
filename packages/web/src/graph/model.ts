@@ -6,6 +6,9 @@
 
 import type { NodeKind, Signal } from '../drivers/api-types';
 
+/** 拟修改叠加状态。与 `drivers/proposal-types` 的同名联合类型结构一致（刻意不互相 import）。 */
+export type PlanStatus = 'plan-add' | 'plan-modify' | 'plan-move' | 'plan-remove';
+
 export interface GraphNodeMeta {
   readonly files?: number;
   readonly loc?: number;
@@ -27,6 +30,8 @@ export interface GraphNode {
   readonly signal: Signal;
   /** 容器 id；null 表示顶层。 */
   readonly parent: string | null;
+  /** 拟修改叠加：有值就额外挂 `plan-*` class（与 signal 并存，红色优先覆盖）。 */
+  readonly planStatus?: PlanStatus;
   readonly meta: GraphNodeMeta;
 }
 
@@ -40,6 +45,8 @@ export interface GraphEdge {
   readonly total: number;
   readonly runtime: number;
   readonly typeOnly: number;
+  /** 拟增/拟删边；`plan-add` 与 `signal-red` 同时存在时按"红色粗实线"渲染。 */
+  readonly planStatus?: PlanStatus;
 }
 
 export interface GraphModel {

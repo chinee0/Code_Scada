@@ -4,40 +4,32 @@
  * 刻意**不**在这里碰 `stdout`：本模块只返回对象，由 `serve.ts` 负责写帧。
  * 这样"绝不污染 stdio"就是可单测的性质，而不是靠纪律。
  *
- * 工具只有两个，且都直接复用 core + journal 的既有逻辑，零重复业务代码：
- * - `report_change`：上报意图并自动绑定当刻结构异变
- * - `get_architecture_state`：取当前层态势 / 告警 / 相对基线异变
+ * 工具六个（schema 在 `tools.ts`）：
+ * - `report_change` / `get_architecture_state` / `export_mermaid`
+ * - `propose_changes` / `clear_proposal`（拟修改预演）
+ * - `open_workspace`（动态切仓：一个 MCP 实例服务多个项目与 git worktree）
+ *
+ * 之所以改成 `async`：`open_workspace` 要真的建会话（扫盘），必须 await；
+ * 其它工具借此也可以等到"切仓完成后再读状态"，而不是读到半截旧世界。
  */
 
-import type { RuntimeState, WorkspaceRuntime } from '../../session/workspace-session.js';
+import { MERMAID_DEFAULTS } from '@code-scada/core';
+
+import type { ActiveProposalState, ProposalSession } from '../../session/proposal-session.js';
+import { silentLogger } from '../../shared/log.js';
+import { WorkspaceManager } from '../../session/workspace-manager.js';
+import type { WorkspaceOpenInput } from '../../session/workspace-manager.js';
+import { summarizeState } from '../../session/state-summary.js';
+import type { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { MCP_TOOLS, TOOL_NAMES } from './tools.js';
+
+export { MCP_TOOLS, summarizeState };
 
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 export const MCP_SERVER_INFO = { name: 'code-scada', version: '0.2.0' } as const;
 
-export const MCP_TOOLS = [
-  {
-    name: 'report_change',
-    description:
-      '上报一次改动意图（你打算/刚做了什么）。服务端会自动抓取当刻的结构异变并绑定成一条记录，写入 .scada/journal.jsonl。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        feature: { type: 'string', description: '这次改动的功能名（人话）' },
-        measures: { type: 'string', description: '具体动了什么（文件/函数级别）' },
-        notes: { type: 'string', description: '可选备注' },
-        actor: { type: 'string', description: '可选署名（哪个 agent / 谁）' },
-      },
-      required: ['feature', 'measures'],
-      additionalProperties: false,
-    },
-  },
-  {
-    name: 'get_architecture_state',
-    description:
-      '取当前代码结构状态：层态势、告警（只亮灯不阻断）、相对基线的结构异变。返回紧凑 JSON。',
-    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  },
-] as const;
+/** 空态时除 `open_workspace` 外的工具统一回这句，Agent 一眼知道下一步做什么。 */
+const NO_WORKSPACE = '尚未打开工作区，请先调用 open_workspace 传入项目目录 root';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,62 +43,67 @@ function fail(id: unknown, code: number, message: string): Record<string, unknow
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-/** 给 MCP 客户端的状态摘要。刻意小：MCP 的上下文很贵，别塞整张快照。 */
-export function summarizeState(state: RuntimeState): Record<string, unknown> {
-  return {
-    root: state.localRoot,
-    git: {
-      isRepository: state.git.isRepository,
-      head: state.git.head,
-      branch: state.git.branch,
-      reason: state.git.reason,
-    },
-    baseline: state.baseline,
-    configSource: state.configSource,
-    sampling: state.sampling,
-    counts: {
-      files: state.snapshot.files.length,
-      edges: state.snapshot.edges.length,
-      layers: state.projection.names.length,
-      alertsRed: state.alerts.filter((alert) => alert.severity === 'red').length,
-      alertsAmber: state.alerts.filter((alert) => alert.severity === 'amber').length,
-    },
-    layers: state.projection.layers.map((layer) => ({
-      name: layer.name,
-      files: layer.files.length,
-      loc: layer.loc,
-      decls: layer.declCount,
-      out: layer.edgeOut,
-      in: layer.edgeIn,
-    })),
-    alerts: state.alerts.map((alert) => ({
-      rule: alert.rule,
-      severity: alert.severity,
-      from: alert.from,
-      to: alert.to,
-      line: alert.line,
-      message: alert.message,
-    })),
-    delta: {
-      summary: state.delta.summary,
-      filesAdded: state.delta.files.added,
-      filesRemoved: state.delta.files.removed,
-      filesChanged: state.delta.files.changed,
-      declsAdded: state.delta.declsAdded,
-      edgesAdded: state.delta.edgesAdded,
-      alertsRaised: state.delta.alertsRaised.map((alert) => `${alert.rule}@${alert.from}`),
-    },
-  };
+function textResult(text: string): Record<string, unknown> {
+  return { content: [{ type: 'text', text }] };
+}
+
+function errorResult(text: string): Record<string, unknown> {
+  return { content: [{ type: 'text', text }], isError: true };
+}
+
+/** 参数类型校验：客户端传错类型时给 `isError`，而不是静默退回默认值。 */
+function typedArg(
+  args: Record<string, unknown>,
+  key: string,
+  type: 'string' | 'boolean' | 'number',
+): unknown {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== type) throw new Error(`${key} 必须是 ${type}，收到 ${typeof value}`);
+  return value;
 }
 
 /**
- * 处理一条 JSON-RPC 消息。返回要写回的对象；通知（无 id）返回 `null`。
- * 不抛错：任何内部失败都变成 JSON-RPC error 或 `isError` 的工具结果。
+ * 兼容旧签名：直接传 `WorkspaceRuntime` 时自动包一层 `WorkspaceManager`。
+ * 用 WeakMap 缓存，保证"同一 runtime 的切仓结果跨多次调用保留"。
  */
-export function handleMcpRequest(
+const wrapped = new WeakMap<WorkspaceRuntime, WorkspaceManager>();
+
+function managerFor(target: WorkspaceRuntime | WorkspaceManager): WorkspaceManager {
+  if (target instanceof WorkspaceManager) return target;
+  const cached = wrapped.get(target);
+  if (cached !== undefined) return cached;
+  const manager = WorkspaceManager.create({ logger: silentLogger, initialRuntime: target });
+  wrapped.set(target, manager);
+  return manager;
+}
+
+/** 预演结果的紧凑摘要：Agent 落码前要看的就这几项。 */
+function describeProposal(active: ActiveProposalState): string {
+  const delta = active.evaluation.delta;
+  const alertLine = (alert: { severity: string; rule: string; from: string; to: string | null }): string =>
+    `${alert.severity} ${alert.rule}: ${alert.from}${alert.to === null ? '' : ` → ${alert.to}`}`;
+  return JSON.stringify(
+    {
+      id: active.proposal.id,
+      title: active.proposal.title,
+      summary: delta.summary,
+      alertsRaised: delta.alertsRaised.map(alertLine),
+      alertsCleared: delta.alertsCleared.map(alertLine),
+      cyclesAdded: delta.cyclesAdded.map((cycle) => `${cycle.scope}: ${cycle.members.join(' → ')}`),
+      warnings: active.evaluation.warnings,
+      progress: active.progress,
+    },
+    null,
+    2,
+  );
+}
+
+/** 处理一条 JSON-RPC 消息。返回要写回的对象；通知（无 id）返回 `null`。 */
+export async function handleMcpRequest(
   message: unknown,
-  runtime: WorkspaceRuntime,
-): Record<string, unknown> | null {
+  target: WorkspaceRuntime | WorkspaceManager,
+): Promise<Record<string, unknown> | null> {
   if (!isRecord(message)) return fail(null, -32600, 'Invalid Request');
 
   const id = message['id'];
@@ -136,72 +133,145 @@ export function handleMcpRequest(
       return ok(id, { tools: MCP_TOOLS });
 
     case 'tools/call':
-      return handleToolCall(id, message['params'], runtime);
+      return handleToolCall(id, message['params'], managerFor(target));
 
     default:
       return isNotification ? null : fail(id, -32601, `未知方法: ${method}`);
   }
 }
 
-function handleToolCall(
+async function handleToolCall(
   id: unknown,
   params: unknown,
-  runtime: WorkspaceRuntime,
-): Record<string, unknown> {
+  manager: WorkspaceManager,
+): Promise<Record<string, unknown>> {
   if (!isRecord(params)) return fail(id, -32602, 'params 必须是对象');
   const name = params['name'];
   const rawArgs = params['arguments'];
   const args = isRecord(rawArgs) ? rawArgs : {};
+  const toolName = typeof name === 'string' ? name : '';
+
+  if (!TOOL_NAMES.has(toolName)) {
+    return fail(id, -32602, `未知工具: ${String(name)}`);
+  }
 
   try {
-    if (name !== 'report_change' && name !== 'get_architecture_state') {
-      return fail(id, -32602, `未知工具: ${String(name)}`);
+    // 切仓是唯一允许在空态下调用的工具：先建会话，再切，旧仓在新会话建好前不动。
+    if (toolName === 'open_workspace') {
+      const root = typedArg(args, 'root', 'string') as string | undefined;
+      if (root === undefined || root.trim() === '') {
+        throw new Error('open_workspace 需要 root（项目目录绝对路径）');
+      }
+      const { root: _ignored, ...rest } = args;
+      // 其余字段交给 WorkspaceManager 逐项收窄（类型错会得到中文报错）。
+      const state = await manager.open({ ...rest, root } as unknown as WorkspaceOpenInput);
+      return ok(id, textResult(JSON.stringify(summarizeState(state), null, 2)));
     }
+
+    const runtime = manager.current;
+    if (runtime === null) return ok(id, errorResult(NO_WORKSPACE));
 
     // MCP 是**长驻**进程，但外面既没有 Watcher 也没有别的东西替它对齐磁盘。
-    // 不做这一步，Agent 改完代码再问结构，拿到的永远是启动那一刻的快照——
+    // 不 refresh，Agent 改完代码再问结构，拿到的永远是启动那一刻的快照——
     // 而且它不会报错，只会安静地给出过时答案，这是最坏的一种错。
-    // refresh() 内部还会顺带检查 Git HEAD（用户可能刚 commit 过）。
     runtime.refresh();
 
-    if (name === 'report_change') {
+    if (toolName === 'report_change') {
       const entry = runtime.reportIntent(args);
-      return ok(id, {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(
-              {
-                ok: true,
-                at: entry.at,
-                feature: entry.feature,
-                summary: entry.delta.summary,
-                alertsRaised: entry.delta.alertsRaised.length,
-                filesAdded: entry.delta.files.added,
-                edgesAdded: entry.delta.edgesAdded.length,
-              },
-              null,
-              2,
-            ),
-          },
-        ],
-      });
+      return ok(
+        id,
+        textResult(
+          JSON.stringify(
+            {
+              ok: true,
+              at: entry.at,
+              feature: entry.feature,
+              summary: entry.delta.summary,
+              alertsRaised: entry.delta.alertsRaised.length,
+              filesAdded: entry.delta.files.added,
+              edgesAdded: entry.delta.edgesAdded.length,
+            },
+            null,
+            2,
+          ),
+        ),
+      );
     }
 
-    if (name === 'get_architecture_state') {
-      return ok(id, {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify(summarizeState(runtime.state), null, 2),
-          },
-        ],
-      });
+    if (toolName === 'get_architecture_state') {
+      return ok(id, textResult(JSON.stringify(summarizeState(runtime.state), null, 2)));
     }
 
-    return fail(id, -32602, `未知工具: ${String(name)}`);
+    if (toolName === 'export_mermaid') {
+      const level = (typedArg(args, 'level', 'string') as string | undefined) ?? MERMAID_DEFAULTS.level;
+      const layer = typedArg(args, 'layer', 'string') as string | undefined;
+      const direction =
+        (typedArg(args, 'direction', 'string') as string | undefined) ?? MERMAID_DEFAULTS.direction;
+      const includeTypeOnly = typedArg(args, 'includeTypeOnly', 'boolean') as boolean | undefined;
+      const includeExternal = typedArg(args, 'includeExternal', 'boolean') as boolean | undefined;
+      const includeHeader = typedArg(args, 'includeHeader', 'boolean') as boolean | undefined;
+      const maxNodes = typedArg(args, 'maxNodes', 'number') as number | undefined;
+      const proposal = (typedArg(args, 'proposal', 'string') as string | undefined) ?? 'active';
+
+      const exported = runtime.exportMermaid({
+        level: level as never,
+        layer: layer ?? null,
+        direction: direction as 'LR' | 'TB',
+        includeTypeOnly: includeTypeOnly === true,
+        includeExternal: includeExternal === true,
+        includeHeader: includeHeader !== false,
+        maxNodes: maxNodes ?? MERMAID_DEFAULTS.maxNodes,
+        proposal,
+      });
+      return ok(id, textResult(exported.result.code));
+    }
+
+    if (toolName === 'propose_changes') {
+      const title = typedArg(args, 'title', 'string') as string | undefined;
+      const ops = args['ops'];
+      const idArg = typedArg(args, 'id', 'string') as string | undefined;
+      const actor = typedArg(args, 'actor', 'string') as string | undefined;
+      const summary = typedArg(args, 'summary', 'string') as string | undefined;
+      const mode = typedArg(args, 'mode', 'string') as string | undefined;
+      const activate = typedArg(args, 'activate', 'boolean') as boolean | undefined;
+
+      if (title === undefined) throw new Error('propose_changes 需要 title');
+      if (ops === undefined) throw new Error('propose_changes 需要 ops');
+
+      const payload: Record<string, unknown> = { title, ops };
+      if (idArg !== undefined) payload['id'] = idArg;
+      if (actor !== undefined) payload['actor'] = actor;
+      if (summary !== undefined) payload['summary'] = summary;
+
+      const session: ProposalSession = runtime.proposals;
+      if (mode === 'merge') {
+        if (idArg === undefined) throw new Error('mode=merge 需要 id（合并到哪份方案）');
+        const patched = session.patch(idArg, payload, { activate: activate !== false });
+        return ok(id, textResult(describeProposal(patched)));
+      }
+      const created = session.upsert(payload, { activate: activate !== false });
+      return ok(id, textResult(describeProposal(created)));
+    }
+
+    // clear_proposal
+    const clearId = typedArg(args, 'id', 'string') as string | undefined;
+    const shouldDelete = typedArg(args, 'delete', 'boolean') === true;
+    const session = runtime.proposals;
+    if (clearId === undefined) {
+      session.deactivate();
+      return ok(id, textResult(JSON.stringify({ activeId: null }, null, 2)));
+    }
+    if (shouldDelete) {
+      return ok(id, textResult(JSON.stringify(session.remove(clearId), null, 2)));
+    }
+    const wasActive = session.activeIdOf() === clearId;
+    if (wasActive) session.deactivate();
+    return ok(
+      id,
+      textResult(JSON.stringify({ activeId: session.activeIdOf(), deactivated: wasActive }, null, 2)),
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return ok(id, { content: [{ type: 'text', text: `失败: ${message}` }], isError: true });
+    return ok(id, errorResult(`失败: ${message}`));
   }
 }

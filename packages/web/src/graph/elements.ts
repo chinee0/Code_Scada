@@ -41,6 +41,8 @@ export function containerIds(graph: GraphModel): Set<string> {
 function classesFor(node: GraphNode, selected: boolean): string {
   const classes = [`kind-${node.kind}`];
   if (node.signal !== 'normal') classes.push(`signal-${node.signal}`);
+  // `plan-*` 与 `signal-*` 并存是正常的（拟增同时是本次新增）；谁赢由 styles.ts 的顺序决定。
+  if (node.planStatus !== undefined) classes.push(`plan-${node.planStatus}`);
   if (node.meta.entry) classes.push('entry');
   if (selected) classes.push('selected');
   return classes.join(' ');
@@ -89,6 +91,7 @@ export function buildElements(
       selfLoop ? 'self-loop' : routed ? 'routed' : 'unrouted',
       edge.typeOnly > 0 && edge.runtime === 0 ? 'type-only' : '',
       edge.signal === 'normal' ? '' : `signal-${edge.signal}`,
+      edge.planStatus === undefined ? '' : `plan-${edge.planStatus}`,
     ]
       .filter(Boolean)
       .join(' ');

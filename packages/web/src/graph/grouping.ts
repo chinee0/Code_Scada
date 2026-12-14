@@ -7,6 +7,7 @@
 import type { ApiState, Signal } from '../drivers/api-types';
 
 import type { GraphNode, GraphNodeMeta } from './model';
+import { planLabel, planStatusOf } from './proposal-overlay';
 
 export function signalFor(flags: {
   readonly red: number;
@@ -141,12 +142,21 @@ export function fileNode(
   const isAdded = touched.added.has(path);
   const isChanged = touched.changed.has(path);
   const name = path.slice(path.lastIndexOf('/') + 1);
+  // 拟修改优先改写标签：`+ x.ts / 拟增` 比 "x.ts / 12 行" 更能说明"这个文件会怎样变"。
+  const plan = planStatusOf(state, path);
+  const label =
+    plan !== null
+      ? planLabel(name, plan)
+      : info === undefined || info.loc === 0
+        ? name
+        : `${name}\n${info.loc} 行`;
   return {
     id: `file:${path}`,
-    label: info === undefined || info.loc === 0 ? name : `${name}\n${info.loc} 行`,
+    label,
     kind: 'file',
     parent,
     signal: signalFor({ red: redCount, added: isAdded, changed: isChanged, amber: amberCount }),
+    ...(plan === null ? {} : { planStatus: plan }),
     meta: {
       loc: info?.loc ?? 0,
       decls: info?.topLevelDecls.length ?? 0,

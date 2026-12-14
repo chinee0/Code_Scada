@@ -130,7 +130,6 @@ describe('HTTP 接口', () => {
     const response = await fetch(`${handle?.url ?? ''}/api/export?scope=current&base=no-such-ref`);
     expect(response.status).toBe(400);
   });
-
   it('scope=current 带 base 时导出的是"与该 ref 的对比"，不是默认基线', async () => {
     const repoRoot = mkdtempSync(join(tmpdir(), 'scada-export-'));
     try {
@@ -175,6 +174,69 @@ describe('HTTP 接口', () => {
       }
     } finally {
       rmSync(repoRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('GET /api/export?format=mmd（Web 浮层的数据源）', () => {
+  it('meta=1 返回 JSON 指标，lineCount 可由 code 反算', async () => {
+    const response = await fetch(`${handle?.url ?? ''}/api/export?format=mmd&level=L1&meta=1`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('application/json');
+
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(String(body['code'])).toContain('flowchart LR');
+    for (const key of [
+      'nodeCount',
+      'edgeCount',
+      'lineCount',
+      'estimatedTokens',
+      'truncated',
+      'omittedNodes',
+      'filename',
+    ]) {
+      expect(Object.keys(body)).toContain(key);
+    }
+    expect(body['filename']).toBe('code-scada-L1.mmd');
+    const code = String(body['code']);
+    expect(body['lineCount']).toBe(code.split('\n').length - 1);
+    expect(body['estimatedTokens']).toBe(Math.ceil(code.length / 3.5));
+  });
+
+  it('默认返回 text/plain + 附件头（浏览器直接落 .mmd）', async () => {
+    const response = await fetch(`${handle?.url ?? ''}/api/export?format=mmd&level=all`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/plain');
+    expect(response.headers.get('content-disposition')).toContain('attachment');
+    expect(response.headers.get('content-disposition')).toContain('code-scada-all.mmd');
+    expect(await response.text()).toContain('flowchart');
+  });
+
+  it('L2 指定层导出子图；includeHeader=0 时没有 %% 头', async () => {
+    const response = await fetch(
+      `${handle?.url ?? ''}/api/export?format=mmd&level=L2&layer=src&includeHeader=0&meta=1`,
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as Record<string, unknown>;
+    const code = String(body['code']);
+    expect(code).toContain('subgraph');
+    expect(code.startsWith('flowchart')).toBe(true);
+  });
+
+  it('非法参数一律 400（不是 500）', async () => {
+    const cases: readonly string[] = [
+      'level=L9',
+      'level=L2',
+      'level=L2&layer=nope',
+      'maxNodes=0',
+      'maxNodes=abc',
+      'direction=RL',
+    ];
+    for (const query of cases) {
+      const response = await fetch(`${handle?.url ?? ''}/api/export?format=mmd&${query}`);
+      expect(response.status, query).toBe(400);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(typeof body['error'], query).toBe('string');
     }
   });
 });

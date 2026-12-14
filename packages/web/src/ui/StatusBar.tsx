@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from 'react';
 import type { ApiState, ApiWorkspaceInfo } from '../drivers/api-types';
 import type { HostBridge } from '../drivers/host-bridge';
 import type { Level } from '../drivers/level';
+import type { MermaidPanel } from '../session/useMermaidExport';
 import type { WorkspaceOpenInput } from '../session/useScadaSession';
+import { MermaidPopover } from './MermaidPopover';
 import { WorkspaceQuickSwitch, workspaceLanguage } from './WorkspaceSwitcher';
 
 interface StatusBarProps {
@@ -27,6 +29,15 @@ interface StatusBarProps {
   readonly onOpenDrawer: (tab: 'journal' | 'version') => void;
   readonly onExport: (format: 'md' | 'json') => void;
   readonly drawerTab: 'journal' | 'version' | null;
+  /** 顶栏「MMD ▾」浮层的全部状态（网络逻辑在 session 层）。 */
+  readonly mmd: MermaidPanel;
+  /** 顶栏「拟修改」入口：有方案时显示数量，激活态亮青色边框。 */
+  readonly proposal: {
+    readonly count: number;
+    readonly active: boolean;
+    readonly open: boolean;
+    readonly toggle: () => void;
+  };
 }
 
 function repoName(localRoot: string): string {
@@ -36,9 +47,10 @@ function repoName(localRoot: string): string {
 }
 
 export function StatusBar(props: StatusBarProps) {
-  const { state, connected, onlyChanged, view } = props;
+  const { state, connected, onlyChanged, view, mmd } = props;
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
+  const mmdRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!switcherOpen) return undefined;
@@ -57,6 +69,23 @@ export function StatusBar(props: StatusBarProps) {
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [switcherOpen]);
+
+  // 与「切仓胶囊」互斥：两个浮层都要能点空白或 Esc 关闭，且不能同时竖在同一条顶栏上。
+  useEffect(() => {
+    if (!mmd.open) return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (mmdRef.current !== null && !mmdRef.current.contains(event.target as Node)) mmd.close();
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') mmd.close();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mmd.open, mmd.close]);
 
   const openWorkspace = async (
     input: WorkspaceOpenInput,
@@ -85,7 +114,10 @@ export function StatusBar(props: StatusBarProps) {
         <button
           type="button"
           className={`repo-pill${switcherOpen ? ' open' : ''}`}
-          onClick={() => setSwitcherOpen((value) => !value)}
+          onClick={() => {
+            setSwitcherOpen((value) => !value);
+            mmd.close();
+          }}
           title="切换工作区（热切换，不会重启服务）"
           aria-expanded={switcherOpen}
         >
@@ -170,12 +202,36 @@ export function StatusBar(props: StatusBarProps) {
       >
         版本轴
       </button>
+      <button
+        type="button"
+        className={`proposal-trigger${props.proposal.active ? ' active' : ''}`}
+        onClick={props.proposal.toggle}
+        title="拟修改：导入方案 JSON、查看预演告警与落地进度（只预览，不改代码）"
+        aria-expanded={props.proposal.open}
+      >
+        拟修改{props.proposal.count > 0 ? ` · ${props.proposal.count}` : ''}
+      </button>
       <button type="button" onClick={() => props.onExport('md')} title="下载 Markdown 报告">
         导出 MD
       </button>
       <button type="button" onClick={() => props.onExport('json')} title="下载 JSON 报告">
         JSON
       </button>
+      <div className="mmd-anchor" ref={mmdRef}>
+        <button
+          type="button"
+          className={`mmd-trigger${mmd.open ? ' open' : ''}`}
+          onClick={() => {
+            mmd.toggle();
+            setSwitcherOpen(false);
+          }}
+          title="导出 Mermaid 结构图（四档粒度、可一键复制给审阅 AI）"
+          aria-expanded={mmd.open}
+        >
+          MMD <span className="mmd-caret">▾</span>
+        </button>
+        {mmd.open ? <MermaidPopover panel={mmd} /> : null}
+      </div>
       <button
         type="button"
         className="danger"
