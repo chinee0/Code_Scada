@@ -98,7 +98,7 @@ export function readRecentWorkspaces(): RecentWorkspace[] {
     if (!Array.isArray(parsed)) return [];
     return parsed
       .map((entry) => parseEntry(entry))
-      .filter((entry): entry is RecentWorkspace => entry !== null)
+      .filter((entry): entry is RecentWorkspace => entry !== null && existsSync(entry.root))
       .slice(0, MAX_RECENT);
   } catch {
     return [];

@@ -288,21 +288,23 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
         <div className="ws-recent">
           <div className="ws-divider" />
           <div className="ws-recent-title">最近项目</div>
-          {recent.slice(0, compact ? 5 : 10).map((item) => (
-            <button
-              key={`${item.root}|${item.openedAt}`}
-              type="button"
-              className="ws-recent-row"
-              onClick={() => reopenRecent(item)}
-              disabled={busy}
-            >
-              <span className="ws-recent-main">
-                <b>{item.name}</b>
-                <span className="mono">{item.root}</span>
-              </span>
-              <span className="ws-tag">{workspaceBadge(item)}</span>
-            </button>
-          ))}
+          <div className="ws-recent-list">
+            {recent.slice(0, compact ? 5 : 10).map((item) => (
+              <button
+                key={`${item.root}|${item.openedAt}`}
+                type="button"
+                className="ws-recent-row"
+                onClick={() => reopenRecent(item)}
+                disabled={busy}
+              >
+                <span className="ws-recent-main">
+                  <b>{item.name}</b>
+                  <span className="mono">{item.root}</span>
+                </span>
+                <span className="ws-tag">{workspaceBadge(item)}</span>
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </form>

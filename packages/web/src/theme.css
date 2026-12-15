@@ -809,6 +809,16 @@ button.danger:hover {
   color: var(--text-mute);
 }
 
+.ws-recent-list {
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ws-form.compact .ws-recent-list {
+  max-height: 210px;
+}
+
 .ws-recent-row {
   display: flex;
   gap: 8px;
@@ -864,17 +874,18 @@ button.danger:hover {
 /* ---------- 欢迎选仓页 ---------- */
 .welcome {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  min-height: 100%;
+  height: 100%;
   padding: 32px;
-  overflow: auto;
+  overflow-y: auto;
   background: radial-gradient(circle at 50% 40%, #0e151d 0%, #090d12 70%);
 }
 
 .welcome-card {
   width: 100%;
   max-width: 540px;
+  margin: auto;
   padding: 28px;
   background: var(--panel);
   border: 1px solid var(--border);

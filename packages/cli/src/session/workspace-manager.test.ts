@@ -103,4 +103,15 @@ describe('WorkspaceManager · 空态与热切换', () => {
     expect(manager.active?.root).toBe(resolve(repoB));
     expect(manager.state?.localRoot).toBe(resolve(repoB));
   });
+
+  it('已删除的历史目录会被 readRecentWorkspaces 与 manager.recent 自动过滤', async () => {
+    manager = WorkspaceManager.create({ logger: silentLogger });
+    await manager.open({ root: repoA, projectType: 'ts' });
+    await manager.open({ root: repoB, projectType: 'ts' });
+    expect(manager.recent()).toHaveLength(2);
+
+    rmSync(repoA, { recursive: true, force: true });
+    expect(readRecentWorkspaces().map((item) => item.root)).toEqual([resolve(repoB)]);
+    expect(manager.recent().map((item) => item.root)).toEqual([resolve(repoB)]);
+  });
 });

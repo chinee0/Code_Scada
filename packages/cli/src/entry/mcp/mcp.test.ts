@@ -25,9 +25,15 @@ import { serveMcp } from './serve.js';
 
 let root = '';
 let pyRoot = '';
+let stateDir = '';
+let previousStateDir: string | undefined;
 let runtime: WorkspaceRuntime;
 
 beforeEach(() => {
+  previousStateDir = process.env['CODE_SCADA_STATE_DIR'];
+  stateDir = mkdtempSync(join(tmpdir(), 'scada-mcp-state-'));
+  process.env['CODE_SCADA_STATE_DIR'] = stateDir;
+
   root = mkdtempSync(join(tmpdir(), 'scada-mcp-'));
   mkdirSync(join(root, 'src'), { recursive: true });
   writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n');
@@ -44,6 +50,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (previousStateDir === undefined) delete process.env['CODE_SCADA_STATE_DIR'];
+  else process.env['CODE_SCADA_STATE_DIR'] = previousStateDir;
+  rmSync(stateDir, { recursive: true, force: true });
   rmSync(root, { recursive: true, force: true });
   rmSync(pyRoot, { recursive: true, force: true });
 });
