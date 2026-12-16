@@ -1,9 +1,12 @@
 /**
- * 与管理服务的连接：初载、WebSocket 订阅、工作区热切换、版本轴刷新、重置基线。
+ * 与服务端的连接（v0.8-C：多标签 + 只读 + `?tab=` 深链 + 三模式打开）。
  *
- * 组件里不该出现 `fetch` 与 `WebSocket`——`ui/` 只消费这里给出的数据与动作。
- * 空态是**正常状态**：`state === null && ready === true` 表示"还没有打开仓库"，
- * 由欢迎选仓页接管，绝不能落成"连接失败"。
+ * - 标签列表与焦点来自 `/api/workspace` 与 WS 的 `tabs` 帧；
+ * - 本窗口固定查看某个标签（`?tab=` 深链）时用 `/ws?tab=<id>`；缺省跟随服务端焦点；
+ * - 绑定的标签被关闭 / URL 指向不存在的标签 → 自动回退到焦点标签并重写 URL；
+ * - 只读：所有写动作在本地拒绝，切换视图只走本地；`openWorkspace` 支持 current/new_tab/new_window。
+ *
+ * 纯 HTTP 细节在 `tab-requests.ts`，WS 生命周期在 `useTabStream.ts`。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -12,15 +15,19 @@ import type {
   ApiJournalEntry,
   ApiRefs,
   ApiState,
+  ApiTabSummary,
   ApiWorkspaceInfo,
-  ApiWorkspaceSpec,
 } from '../drivers/api-types';
+import { buildUrlSearch, readUrlSelection, resolveTabSelection } from './tab-selection';
+import { loadTabDetails, loadTabSnapshot, requestCloseTab, requestFocusTab, requestNewTab, requestOpenCurrent, requestResetBaseline } from './tab-requests';
+import type { WorkspaceOpenInput, WorkspaceOpenMode } from './tab-requests';
+import { useTabStream } from './useTabStream';
+
+export type { WorkspaceOpenInput, WorkspaceOpenMode } from './tab-requests';
 
 export interface MutableStateRef {
   current: ApiState | null;
 }
-
-export type WorkspaceOpenInput = Partial<ApiWorkspaceSpec> & { readonly root: string };
 
 export interface OpenWorkspaceResult {
   readonly ok: boolean;
@@ -35,31 +42,32 @@ export interface ScadaSession {
   readonly connected: boolean;
   readonly ready: boolean;
   readonly error: string | null;
-  /** 给回调用的最新快照（避免闭包读到旧 state）。 */
   readonly stateRef: MutableStateRef;
-  readonly openWorkspace: (input: WorkspaceOpenInput) => Promise<OpenWorkspaceResult>;
+  readonly tabs: readonly ApiTabSummary[];
+  readonly activeTabId: string | null;
+  /** `null` = 跟随服务端焦点标签；非 null = 本窗口固定查看的标签（`?tab=` 深链）。 */
+  readonly viewTabId: string | null;
+  readonly readonly: boolean;
+  readonly openWorkspace: (
+    input: WorkspaceOpenInput,
+    mode?: WorkspaceOpenMode,
+  ) => Promise<OpenWorkspaceResult>;
+  readonly focusTab: (tabId: string) => Promise<void>;
+  readonly closeTab: (tabId: string) => Promise<OpenWorkspaceResult>;
   readonly resetBaseline: () => void;
 }
 
-type StateResponse = ApiState | { readonly empty: true };
-
-function isEmptyState(body: StateResponse): body is { readonly empty: true } {
-  return (body as { readonly empty?: boolean }).empty === true;
-}
-
-async function readJson<T>(response: Response): Promise<T> {
-  const body = (await response.json()) as T;
-  return body;
-}
-
-async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
-  const body = (await response.json()) as T & { readonly error?: string };
-  if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
-  return body;
+function initialSelection(): { tabId: string | null; readonly: boolean } {
+  if (typeof window === 'undefined') return { tabId: null, readonly: false };
+  return readUrlSelection(window.location.search);
 }
 
 export function useScadaSession(): ScadaSession {
+  const initial = initialSelection();
+  const [pinnedTabId, setPinnedTabId] = useState<string | null>(initial.tabId);
+  const [readonly, setReadonly] = useState(initial.readonly);
+  const [tabs, setTabs] = useState<readonly ApiTabSummary[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [state, setState] = useState<ApiState | null>(null);
   const [workspace, setWorkspace] = useState<ApiWorkspaceInfo | null>(null);
   const [refs, setRefs] = useState<ApiRefs | null>(null);
@@ -70,156 +78,204 @@ export function useScadaSession(): ScadaSession {
 
   const stateRef = useRef<ApiState | null>(null);
   stateRef.current = state;
+  const pinnedRef = useRef<string | null>(pinnedTabId);
+  pinnedRef.current = pinnedTabId;
+  const readonlyRef = useRef(readonly);
+  readonlyRef.current = readonly;
 
-  const refreshDetails = useCallback(async (): Promise<void> => {
+  const syncUrl = useCallback(
+    (tabId: string | null, ro: boolean, preserveExtras = false): void => {
+      if (typeof window === 'undefined') return;
+      const current = preserveExtras ? readUrlSelection(window.location.search) : null;
+      const extras =
+        current === null
+          ? {}
+          : {
+              view: current.view ?? null,
+              layer: current.layer ?? null,
+              proposal: current.proposal ?? null,
+            };
+      const search = buildUrlSearch(tabId, ro, extras);
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${search}${window.location.hash}`,
+      );
+    },
+    [],
+  );
+
+  const updatePinned = useCallback(
+    (next: string | null): void => {
+      pinnedRef.current = next;
+      setPinnedTabId(next);
+      syncUrl(next, readonlyRef.current);
+    },
+    [syncUrl],
+  );
+
+  const onReadonlyDetected = useCallback((): void => {
+    syncUrl(pinnedRef.current, true, true);
+  }, [syncUrl]);
+
+  const onPinnedMissing = useCallback(
+    (tabId: string | null): void => {
+      updatePinned(tabId);
+    },
+    [updatePinned],
+  );
+
+  const refreshDetails = useCallback(async (tabId: string | null): Promise<void> => {
     try {
-      const [nextRefs, nextJournal] = await Promise.all([
-        fetchJson<ApiRefs>('/api/git/refs'),
-        fetchJson<{ entries: ApiJournalEntry[] }>('/api/journal'),
-      ]);
-      setRefs(nextRefs);
-      setJournal(nextJournal.entries);
+      const details = await loadTabDetails(tabId);
+      setRefs(details.refs);
+      setJournal(details.journal);
     } catch {
-      // 详情拉取失败不推翻已经拿到的快照：主屏仍有内容，版本轴/意图流各自降级。
+      // 详情失败不推翻快照：主屏仍有内容，版本轴/意图流各自降级
     }
   }, []);
 
+  // 加载当前查看标签（首次、切换标签、深链失效回退后的重载）。
   useEffect(() => {
-    let disposed = false;
-    let socket: WebSocket | null = null;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-
-    const load = async (): Promise<void> => {
+    let cancelled = false;
+    void (async () => {
       try {
-        const [nextWorkspace, nextState] = await Promise.all([
-          fetchJson<ApiWorkspaceInfo>('/api/workspace'),
-          fetchJson<StateResponse>('/api/state'),
-        ]);
-        if (disposed) return;
+        const snapshot = await loadTabSnapshot(pinnedTabId);
+        if (cancelled) return;
+        const nextWorkspace = snapshot.workspace;
         setWorkspace(nextWorkspace);
-        if (isEmptyState(nextState)) {
+        const nextTabs = nextWorkspace.tabs ?? [];
+        const nextActive = nextWorkspace.activeTabId ?? null;
+        setTabs(nextTabs);
+        setActiveTabId(nextActive);
+        if (nextWorkspace.readonly === true) {
+          if (!readonlyRef.current) {
+            readonlyRef.current = true;
+            setReadonly(true);
+            syncUrl(pinnedRef.current, true, true);
+          } else {
+            setReadonly(true);
+          }
+        }
+        const resolved = resolveTabSelection(pinnedRef.current, nextTabs, nextActive);
+        if (resolved.fellBack) {
+          updatePinned(resolved.tabId);
+          return;
+        }
+        if (snapshot.empty || snapshot.state === null) {
           setState(null);
           setRefs(null);
           setJournal([]);
         } else {
-          setState(nextState);
+          setState(snapshot.state);
+          await refreshDetails(pinnedTabId);
         }
         setError(null);
         setReady(true);
-        if (!isEmptyState(nextState)) await refreshDetails();
       } catch (cause) {
-        if (disposed) return;
+        if (cancelled) return;
         setError(cause instanceof Error ? cause.message : String(cause));
         setReady(true);
       }
-    };
-
-    const connect = (): void => {
-      const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${protocol}://${window.location.host}/ws`);
-      socket = ws;
-      ws.onopen = () => {
-        if (!disposed) setConnected(true);
-      };
-      ws.onclose = () => {
-        if (disposed) return;
-        setConnected(false);
-        retry = setTimeout(connect, 1500);
-      };
-      ws.onmessage = (event: MessageEvent<string>) => {
-        try {
-          const payload = JSON.parse(event.data) as {
-            type?: string;
-            state?: ApiState;
-            entry?: ApiJournalEntry;
-          };
-          if (payload.type === 'empty') {
-            setState(null);
-            setRefs(null);
-            setJournal([]);
-            setReady(true);
-            setError(null);
-          }
-          if (payload.type === 'state' && payload.state !== undefined) {
-            setState(payload.state);
-            setReady(true);
-            setError(null);
-          }
-          if (payload.type === 'journal' && payload.entry !== undefined) {
-            const entry = payload.entry;
-            setJournal((previous) => [...previous, entry]);
-          }
-        } catch {
-          // 帧坏了就丢，不要因为一条消息把整个界面打成错误页
-        }
-      };
-    };
-
-    void load();
-    connect();
-
-    return () => {
-      disposed = true;
-      if (retry !== null) clearTimeout(retry);
-      socket?.close();
-    };
-  }, [refreshDetails]);
-
-  // 切换仓库时必须同时看 root 与 head：两个非 Git 仓的 head 都是 null，
-  // 只看 head 会让上一个仓的版本轴/意图流残留。
-  const localRoot = state?.localRoot ?? null;
-  const head = state?.git.head ?? null;
-
-  useEffect(() => {
-    if (!ready) return undefined;
-    if (state === null) {
-      setRefs(null);
-      setJournal([]);
-      return undefined;
-    }
-    let cancelled = false;
-    void Promise.all([fetchJson<ApiRefs>('/api/git/refs'), fetchJson<{ entries: ApiJournalEntry[] }>('/api/journal')])
-      .then(([nextRefs, nextJournal]) => {
-        if (cancelled) return;
-        setRefs(nextRefs);
-        setJournal(nextJournal.entries);
-      })
-      .catch(() => undefined);
+    })();
     return () => {
       cancelled = true;
     };
-    // localRoot 故意与 head 并列：见上方注释。
-  }, [ready, localRoot, head]);
+  }, [pinnedTabId, readonly, refreshDetails, syncUrl, updatePinned]);
+
+  useTabStream({
+    pinnedTabId,
+    readonlyRef,
+    setReadonly,
+    setTabs,
+    setActiveTabId,
+    setState,
+    setRefs,
+    setJournal,
+    setConnected,
+    setReady,
+    setError,
+    onReadonlyDetected,
+    onPinnedMissing,
+  });
+
+  const localRoot = state?.localRoot ?? null;
+  const head = state?.git.head ?? null;
+  useEffect(() => {
+    if (!ready || state === null) return undefined;
+    void refreshDetails(pinnedRef.current);
+    return undefined;
+    // localRoot/head/pinnedTabId 变化都要补拉版本轴与意图流。
+  }, [ready, localRoot, head, pinnedTabId, refreshDetails]);
 
   const openWorkspace = useCallback(
-    async (input: WorkspaceOpenInput): Promise<OpenWorkspaceResult> => {
+    async (
+      input: WorkspaceOpenInput,
+      mode: WorkspaceOpenMode = 'new_tab',
+    ): Promise<OpenWorkspaceResult> => {
+      if (readonlyRef.current) return { ok: false, error: '只读观察模式禁止修改操作' };
       try {
-        const response = await fetch('/api/workspace/open', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(input),
-        });
-        const body = await readJson<
-          ApiWorkspaceInfo & { readonly state?: ApiState; readonly error?: string }
-        >(response);
-        if (!response.ok || body.state === undefined) {
-          return { ok: false, error: body.error ?? `打开失败（HTTP ${response.status}）` };
+        const response =
+          mode === 'current' ? await requestOpenCurrent(input) : await requestNewTab(input, mode);
+        if (!response.ok) return { ok: false, error: response.error ?? '打开失败' };
+        const body = response.body;
+        if (body === undefined || body.state === undefined) {
+          return { ok: false, error: '打开失败：服务端未返回状态' };
         }
-        setState(body.state);
-        setWorkspace({ active: body.active, recent: body.recent });
-        setReady(true);
+        setTabs(body.tabs ?? []);
+        setActiveTabId(body.activeTabId ?? body.tab?.tabId ?? null);
         setError(null);
-        await refreshDetails();
+        if (mode !== 'new_window') {
+          setState(body.state);
+          setReady(true);
+          if (body.tab !== undefined) updatePinned(body.tab.tabId);
+        }
         return { ok: true };
       } catch (cause) {
         return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
       }
     },
-    [refreshDetails],
+    [updatePinned],
+  );
+
+  const focusTab = useCallback(
+    async (tabId: string): Promise<void> => {
+      if (pinnedRef.current !== tabId) updatePinned(tabId);
+      if (readonlyRef.current) return;
+      try {
+        await requestFocusTab(tabId);
+      } catch {
+        // 网络失败不影响本地查看：WS 仍按标签续流
+      }
+    },
+    [updatePinned],
+  );
+
+  const closeTab = useCallback(
+    async (tabId: string): Promise<OpenWorkspaceResult> => {
+      if (readonlyRef.current) return { ok: false, error: '只读观察模式禁止修改操作' };
+      try {
+        const response = await requestCloseTab(tabId);
+        if (!response.ok || response.body === undefined) {
+          return { ok: false, error: response.error ?? '关闭失败' };
+        }
+        const nextTabs = response.body.tabs ?? [];
+        const nextActive = response.body.activeTabId ?? null;
+        setTabs(nextTabs);
+        setActiveTabId(nextActive);
+        const resolved = resolveTabSelection(pinnedRef.current, nextTabs, nextActive);
+        if (resolved.fellBack) updatePinned(resolved.tabId);
+        return { ok: true };
+      } catch (cause) {
+        return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
+      }
+    },
+    [updatePinned],
   );
 
   const resetBaseline = useCallback(() => {
-    void fetch('/api/baseline/reset', { method: 'POST' });
+    if (readonlyRef.current) return;
+    void requestResetBaseline(pinnedRef.current).catch(() => undefined);
   }, []);
 
   return {
@@ -231,7 +287,13 @@ export function useScadaSession(): ScadaSession {
     ready,
     error,
     stateRef,
+    tabs,
+    activeTabId,
+    viewTabId: pinnedTabId,
+    readonly,
     openWorkspace,
+    focusTab,
+    closeTab,
     resetBaseline,
   };
 }

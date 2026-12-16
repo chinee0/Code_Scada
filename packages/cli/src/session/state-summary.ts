@@ -25,9 +25,47 @@ export function alertsByRule(state: RuntimeState): Record<string, number> {
   return out;
 }
 
+/** 计数块：`summarizeState` 与 `buildProposeContext` 共用同一份算法（零重复逻辑）。 */
+function summaryCounts(state: RuntimeState): {
+  readonly files: number;
+  readonly edges: number;
+  readonly layers: number;
+  readonly alertsRed: number;
+  readonly alertsAmber: number;
+  readonly alertsByRule: Record<string, number>;
+} {
+  const alertsRed = state.alerts.filter((alert) => alert.severity === 'red').length;
+  return {
+    files: state.snapshot.files.length,
+    edges: state.snapshot.edges.length,
+    layers: state.projection.names.length,
+    alertsRed,
+    alertsAmber: state.alerts.length - alertsRed,
+    alertsByRule: alertsByRule(state),
+  };
+}
+
+/** `propose --json` / `POST /api/proposals` 的自包含上下文：大屏与审阅 Agent 不必再取整张快照。 */
+export interface ProposeContext {
+  readonly root: string;
+  readonly configSource: string | null;
+  readonly sampling: RuntimeState['sampling'];
+  readonly counts: ReturnType<typeof summaryCounts>;
+  readonly diagnostics: readonly string[];
+}
+
+export function buildProposeContext(state: RuntimeState): ProposeContext {
+  return {
+    root: state.localRoot,
+    configSource: state.configSource,
+    sampling: state.sampling,
+    counts: summaryCounts(state),
+    diagnostics: state.diagnostics,
+  };
+}
+
 /** 给 CLI/MCP 的紧凑状态摘要。刻意小：MCP 的上下文很贵，别塞整张快照。 */
 export function summarizeState(state: RuntimeState): Record<string, unknown> {
-  const alertsRed = state.alerts.filter((alert) => alert.severity === 'red').length;
   const active = state.activeProposal;
 
   return {
@@ -41,15 +79,7 @@ export function summarizeState(state: RuntimeState): Record<string, unknown> {
     baseline: state.baseline,
     configSource: state.configSource,
     sampling: state.sampling,
-    counts: {
-      files: state.snapshot.files.length,
-      edges: state.snapshot.edges.length,
-      layers: state.projection.names.length,
-      alertsRed,
-      alertsAmber: state.alerts.length - alertsRed,
-      // 存量告警按规则分项：`{}` 表示真的干净，而不是"没告诉你有多少"。
-      alertsByRule: alertsByRule(state),
-    },
+    counts: summaryCounts(state),
     layers: state.projection.layers.map((layer) => ({
       name: layer.name,
       files: layer.files.length,

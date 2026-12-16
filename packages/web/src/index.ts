@@ -51,8 +51,12 @@ export type {
   ApiProjection,
   ApiRefs,
   ApiRefEntry,
+  ApiInboxItem,
+  ApiInboxResponse,
   ApiSnapshot,
   ApiState,
+  ApiTabSummary,
+  ApiWorkspaceView,
   NodeKind,
   Signal,
 } from './drivers/api-types';

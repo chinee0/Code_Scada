@@ -29,12 +29,19 @@ export type {
   RuntimeOptions,
   RuntimeState,
 } from './session/workspace-session.js';
-export { WorkspaceManager, WorkspaceSwitchError } from './session/workspace-manager.js';
+export { WorkspaceManager, TabNotFoundError, WorkspaceSwitchError } from './session/workspace-manager.js';
 export type {
+  ManagerEvent,
   ProjectType,
   RecentWorkspace,
+  TabSummary,
   WorkspaceSpec,
+  WorkspaceViewState,
 } from './session/workspace-manager.js';
+export type {
+  InboxProposalItem,
+  InboxResponse,
+} from './session/proposal-inbox.js';
 
 /* ---- 会话产出的数据结构（消费方需要它来读 journal） ---- */
 export type { JournalEntry } from './session/report-client.js';

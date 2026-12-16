@@ -7,6 +7,22 @@ import { posix, relative, resolve, sep } from 'node:path';
 
 const SCHEMES: ReadonlySet<string> = new Set(['vscode', 'cursor', 'idea']);
 
+/**
+ * 多窗口深链校验：只允许打开本服务壳自己的 http 源与首页路径（可带 `?tab=&readonly=`）。
+ * 防止 `onOpenWindow` 回调被投喂任意外部地址。
+ */
+export function isOwnServerUrl(url: string, serverUrl: string): boolean {
+  try {
+    const target = new URL(url);
+    const base = new URL(serverUrl);
+    if (target.protocol !== 'http:' || base.protocol !== 'http:') return false;
+    if (target.origin !== base.origin) return false;
+    return target.pathname === '/' || target.pathname === '/index.html';
+  } catch {
+    return false;
+  }
+}
+
 /** 支持 `--root <dir>` 与 `--root=<dir>`；缺值或空值返回 null。 */
 export function parseInitialRoot(argv: readonly string[]): string | null {
   for (let index = 0; index < argv.length; index += 1) {

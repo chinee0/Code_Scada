@@ -27,6 +27,8 @@ export interface Navigation {
   readonly drawerTab: DrawerView | null;
   readonly setLevel: (level: Level) => void;
   readonly setSelectedId: (id: string | null) => void;
+  /** 整体切换主视图（L1 / 全景），同时回到首屏。 */
+  readonly setView: (view: MainView) => void;
   readonly setDrawerTab: (tab: DrawerView | null) => void;
   readonly toggleOnlyChanged: () => void;
   readonly toggleDirection: () => void;
@@ -43,7 +45,7 @@ export interface Navigation {
 
 export function useNavigation(): Navigation {
   const [level, setLevel] = useState<Level>(L1);
-  const [view, setView] = useState<MainView>('layered');
+  const [view, setViewState] = useState<MainView>('layered');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [direction, setDirection] = useState<LayoutDirection>('RIGHT');
@@ -77,13 +79,19 @@ export function useNavigation(): Navigation {
   }, []);
 
   const resetToL1 = useCallback(() => {
-    setView('layered');
+    setViewState('layered');
+    setLevel(L1);
+    setSelectedId(null);
+  }, []);
+
+  const setView = useCallback((next: MainView) => {
+    setViewState(next);
     setLevel(L1);
     setSelectedId(null);
   }, []);
 
   const toggleView = useCallback(() => {
-    setView((current) => (current === 'all' ? 'layered' : 'all'));
+    setViewState((current) => (current === 'all' ? 'layered' : 'all'));
     setLevel(L1);
     setSelectedId(null);
   }, []);
@@ -109,6 +117,7 @@ export function useNavigation(): Navigation {
     drawerTab,
     setLevel,
     setSelectedId,
+    setView,
     setDrawerTab,
     toggleOnlyChanged,
     toggleDirection,

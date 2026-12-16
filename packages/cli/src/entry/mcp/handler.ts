@@ -6,8 +6,7 @@
  *
  * 工具六个（schema 在 `tools.ts`）：
  * - `report_change` / `get_architecture_state` / `export_mermaid`
- * - `propose_changes` / `clear_proposal`（拟修改预演）
- * - `open_workspace`（动态切仓：一个 MCP 实例服务多个项目与 git worktree）
+ * - `open_workspace` / `propose_changes` / `clear_proposal`（实现拆到 `tool-actions.ts`）
  *
  * 之所以改成 `async`：`open_workspace` 要真的建会话（扫盘），必须 await；
  * 其它工具借此也可以等到"切仓完成后再读状态"，而不是读到半截旧世界。
@@ -15,17 +14,13 @@
 
 import { MERMAID_DEFAULTS } from '@code-scada/core';
 
-import type { ActiveProposalState, ProposalSession } from '../../session/proposal-session.js';
-import {
-  clearProposalOnLiveServers,
-  pushJournalToPrimaryLiveServer,
-  pushProposalToLiveServers,
-} from '../../session/live-bridge.js';
+import { pushJournalToPrimaryLiveServer } from '../../session/live-bridge.js';
 import { silentLogger } from '../../shared/log.js';
-import { WorkspaceManager } from '../../session/workspace-manager.js';
-import type { WorkspaceOpenInput } from '../../session/workspace-manager.js';
 import { summarizeState } from '../../session/state-summary.js';
+import { WorkspaceManager } from '../../session/workspace-manager.js';
 import type { WorkspaceRuntime } from '../../session/workspace-session.js';
+import { isRecord, typedArg } from './args.js';
+import { clearProposalTool, openWorkspaceTool, proposeChangesTool } from './tool-actions.js';
 import { MCP_TOOLS, TOOL_NAMES } from './tools.js';
 
 export { MCP_TOOLS, summarizeState };
@@ -35,10 +30,6 @@ export const MCP_SERVER_INFO = { name: 'code-scada', version: '0.2.0' } as const
 
 /** 空态时除 `open_workspace` 外的工具统一回这句，Agent 一眼知道下一步做什么。 */
 const NO_WORKSPACE = '尚未打开工作区，请先调用 open_workspace 传入项目目录 root';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function ok(id: unknown, result: unknown): Record<string, unknown> {
   return { jsonrpc: '2.0', id, result };
@@ -56,21 +47,10 @@ function errorResult(text: string): Record<string, unknown> {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
-/** 参数类型校验：客户端传错类型时给 `isError`，而不是静默退回默认值。 */
-function typedArg(
-  args: Record<string, unknown>,
-  key: string,
-  type: 'string' | 'boolean' | 'number',
-): unknown {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== type) throw new Error(`${key} 必须是 ${type}，收到 ${typeof value}`);
-  return value;
-}
-
 /**
  * 兼容旧签名：直接传 `WorkspaceRuntime` 时自动包一层 `WorkspaceManager`。
- * 用 WeakMap 缓存，保证"同一 runtime 的切仓结果跨多次调用保留"。
+ * 用 WeakMap 缓存，保证"同一 runtime 的切仓结果跨多次调用保留"；
+ * MCP 侧固定 `recordRecent:false`（会话隔离，防污染共享 recent-workspaces.json）。
  */
 const wrapped = new WeakMap<WorkspaceRuntime, WorkspaceManager>();
 
@@ -78,31 +58,13 @@ function managerFor(target: WorkspaceRuntime | WorkspaceManager): WorkspaceManag
   if (target instanceof WorkspaceManager) return target;
   const cached = wrapped.get(target);
   if (cached !== undefined) return cached;
-  const manager = WorkspaceManager.create({ logger: silentLogger, initialRuntime: target });
+  const manager = WorkspaceManager.create({
+    logger: silentLogger,
+    initialRuntime: target,
+    recordRecent: false,
+  });
   wrapped.set(target, manager);
   return manager;
-}
-
-/** 预演结果的紧凑摘要：Agent 落码前要看的就这几项（`pushedTo` = 已热推的运行中服务）。 */
-function describeProposal(active: ActiveProposalState, pushedTo: readonly string[]): string {
-  const delta = active.evaluation.delta;
-  const alertLine = (alert: { severity: string; rule: string; from: string; to: string | null }): string =>
-    `${alert.severity} ${alert.rule}: ${alert.from}${alert.to === null ? '' : ` → ${alert.to}`}`;
-  return JSON.stringify(
-    {
-      id: active.proposal.id,
-      title: active.proposal.title,
-      summary: delta.summary,
-      alertsRaised: delta.alertsRaised.map(alertLine),
-      alertsCleared: delta.alertsCleared.map(alertLine),
-      cyclesAdded: delta.cyclesAdded.map((cycle) => `${cycle.scope}: ${cycle.members.join(' → ')}`),
-      warnings: active.evaluation.warnings,
-      progress: active.progress,
-      pushedTo,
-    },
-    null,
-    2,
-  );
 }
 
 /** 处理一条 JSON-RPC 消息。返回要写回的对象；通知（无 id）返回 `null`。 */
@@ -164,14 +126,7 @@ async function handleToolCall(
   try {
     // 切仓是唯一允许在空态下调用的工具：先建会话，再切，旧仓在新会话建好前不动。
     if (toolName === 'open_workspace') {
-      const root = typedArg(args, 'root', 'string') as string | undefined;
-      if (root === undefined || root.trim() === '') {
-        throw new Error('open_workspace 需要 root（项目目录绝对路径）');
-      }
-      const { root: _ignored, ...rest } = args;
-      // 其余字段交给 WorkspaceManager 逐项收窄（类型错会得到中文报错）。
-      const state = await manager.open({ ...rest, root } as unknown as WorkspaceOpenInput);
-      return ok(id, textResult(JSON.stringify(summarizeState(state), null, 2)));
+      return ok(id, textResult(await openWorkspaceTool(manager, args)));
     }
 
     const runtime = manager.current;
@@ -238,62 +193,10 @@ async function handleToolCall(
     }
 
     if (toolName === 'propose_changes') {
-      const title = typedArg(args, 'title', 'string') as string | undefined;
-      const ops = args['ops'];
-      const idArg = typedArg(args, 'id', 'string') as string | undefined;
-      const actor = typedArg(args, 'actor', 'string') as string | undefined;
-      const summary = typedArg(args, 'summary', 'string') as string | undefined;
-      const mode = typedArg(args, 'mode', 'string') as string | undefined;
-      const activate = typedArg(args, 'activate', 'boolean') as boolean | undefined;
-
-      if (title === undefined) throw new Error('propose_changes 需要 title');
-      if (ops === undefined) throw new Error('propose_changes 需要 ops');
-
-      const payload: Record<string, unknown> = { title, ops };
-      if (idArg !== undefined) payload['id'] = idArg;
-      if (actor !== undefined) payload['actor'] = actor;
-      if (summary !== undefined) payload['summary'] = summary;
-
-      const session: ProposalSession = runtime.proposals;
-      let active: ActiveProposalState;
-      if (mode === 'merge') {
-        if (idArg === undefined) throw new Error('mode=merge 需要 id（合并到哪份方案）');
-        active = session.patch(idArg, payload, { activate: activate !== false });
-      } else {
-        active = session.upsert(payload, { activate: activate !== false });
-      }
-      // 本地先落定（离线可用 + 同会话 export_mermaid 一致），再热推同仓库的运行中服务。
-      const pushedTo = await pushProposalToLiveServers(runtime.root, active.proposal, activate !== false);
-      return ok(id, textResult(describeProposal(active, pushedTo)));
+      return ok(id, textResult(await proposeChangesTool(runtime, manager, args)));
     }
 
-    // clear_proposal
-    const clearId = typedArg(args, 'id', 'string') as string | undefined;
-    const shouldDelete = typedArg(args, 'delete', 'boolean') === true;
-    const session = runtime.proposals;
-    if (clearId === undefined) {
-      session.deactivate();
-      const pushedTo = await clearProposalOnLiveServers(runtime.root, { delete: shouldDelete });
-      return ok(id, textResult(JSON.stringify({ activeId: null, pushedTo }, null, 2)));
-    }
-    if (shouldDelete) {
-      const removed = session.remove(clearId);
-      const pushedTo = await clearProposalOnLiveServers(runtime.root, { id: clearId, delete: true });
-      return ok(id, textResult(JSON.stringify({ ...removed, pushedTo }, null, 2)));
-    }
-    const wasActive = session.activeIdOf() === clearId;
-    if (wasActive) session.deactivate();
-    const pushedTo = await clearProposalOnLiveServers(runtime.root, { id: clearId, delete: false });
-    return ok(
-      id,
-      textResult(
-        JSON.stringify(
-          { activeId: session.activeIdOf(), deactivated: wasActive, pushedTo },
-          null,
-          2,
-        ),
-      ),
-    );
+    return ok(id, textResult(await clearProposalTool(runtime, args)));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return ok(id, errorResult(`失败: ${message}`));

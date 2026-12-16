@@ -8,13 +8,21 @@
 
 import type {
   ApiActiveProposal,
+  ApiProposalCounts,
   ApiProposalOverlay,
+  ApiProposalProgress,
   ApiProposalSummary,
 } from './proposal-types';
 
 export type Signal = 'red' | 'added' | 'changed' | 'amber' | 'normal';
 /** 工作区项目类型：仅用于展示与后续适配器路由；当前扫描器按 sampling.languages 决定实际语言。 */
 export type ProjectType = 'auto' | 'ts' | 'python' | 'mixed';
+
+/** 标签持久化视图：L1 层间 / 指定层的 L2 / 全景。 */
+export interface ApiWorkspaceView {
+  readonly view: 'L1' | 'L2' | 'all';
+  readonly layer: string | null;
+}
 
 export interface ApiWorkspaceSpec {
   readonly root: string;
@@ -23,6 +31,7 @@ export interface ApiWorkspaceSpec {
   readonly configPath: string | null;
   readonly tsconfigPath: string | null;
   readonly includeTests: boolean | null;
+  readonly pythonPaths?: readonly string[];
 }
 
 export interface ApiRecentWorkspace extends ApiWorkspaceSpec {
@@ -30,9 +39,55 @@ export interface ApiRecentWorkspace extends ApiWorkspaceSpec {
   readonly openedAt: string;
 }
 
+/** 服务端多标签宿主中的一个标签（`GET /api/tabs`、`/api/workspace`）。 */
+export interface ApiTabSummary {
+  readonly tabId: string;
+  readonly label: string;
+  readonly root: string;
+  readonly branch: string | null;
+  readonly configSource: string | null;
+  readonly activeProposalId: string | null;
+  /** 服务端当前焦点标签（多窗口共享）。 */
+  readonly active: boolean;
+  readonly configPath: string | null;
+  readonly scope: readonly string[];
+  /** 标签持久化视图（服务端恢复 / 复制深链用）。 */
+  readonly view?: ApiWorkspaceView | null;
+}
+
+/** 全局方案收件箱条目（`GET /api/inbox`）。 */
+export interface ApiInboxItem {
+  readonly workspaceId: string;
+  readonly root: string;
+  readonly label: string;
+  readonly branch: string | null;
+  readonly configPath: string | null;
+  readonly scope: readonly string[];
+  readonly projectType: ProjectType;
+  readonly tsconfigPath: string | null;
+  readonly includeTests: boolean | null;
+  readonly pythonPaths: readonly string[];
+  readonly proposalId: string;
+  readonly title: string;
+  readonly actor: string | null;
+  readonly updatedAt: string;
+  readonly counts: ApiProposalCounts;
+  readonly status: 'active' | 'saved';
+  readonly openTabId: string | null;
+  readonly progress: ApiProposalProgress | null;
+}
+
+export interface ApiInboxResponse {
+  readonly items: readonly ApiInboxItem[];
+  readonly workspaceCount: number;
+}
+
 export interface ApiWorkspaceInfo {
   readonly active: ApiWorkspaceSpec | null;
   readonly recent: readonly ApiRecentWorkspace[];
+  readonly activeTabId?: string | null;
+  readonly tabs?: readonly ApiTabSummary[];
+  readonly readonly?: boolean;
 }
 
 /** 节点角色：层包裹块 / 子目录包裹块 / 文件。 */

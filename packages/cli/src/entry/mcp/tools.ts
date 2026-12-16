@@ -57,7 +57,7 @@ export const MCP_TOOLS = [
   {
     name: 'propose_changes',
     description:
-      '保存一份拟修改方案并立刻预演（不写盘、不改你的代码）：返回预演新增/消除的告警、新环、幻觉自检 warnings 与落地进度。落码前用它自检纠偏。若本机运行着同仓库的 Desktop/开发服务，会自动热推到大屏实时生效并返回 `pushedTo`。',
+      '保存一份拟修改方案并立刻预演（不改你的代码）：返回预演新增/消除的告警、新环、幻觉自检 warnings、落地进度与自包含 context。**默认 target="session" 只写本会话与落盘，不触碰桌面端**；显式传 target 才投送：new_tab（后台新标签，零抢占）/ new_window（新窗口）/ standalone（本进程独立只读观察端口）/ tab:<id>（指定桌面标签）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -71,6 +71,10 @@ export const MCP_TOOLS = [
           description: '同 id 已存在时：replace 整份替换（默认），merge 增量合并 ops',
         },
         activate: { type: 'boolean', description: '是否立刻激活预览，默认 true' },
+        target: {
+          type: 'string',
+          description: '投送目标："session"（默认，不抢占桌面）| "new_tab" | "new_window" | "standalone" | "tab:<id>"',
+        },
         ops: {
           type: 'object',
           description:
@@ -93,12 +97,16 @@ export const MCP_TOOLS = [
   {
     name: 'clear_proposal',
     description:
-      '退出拟修改预览（不传 id 时）。给 id + delete=true 会连同方案文件一起删除；只给 id 则该方案处于激活态时退出预览。若本机运行着同仓库的 Desktop/开发服务，会自动同步退出/删除并返回 `pushedTo`。',
+      '退出拟修改预览（不传 id 时）。给 id + delete=true 会连同方案文件一起删除；只给 id 则该方案处于激活态时退出预览。**默认 target="session" 只清理本会话**；显式传 target="tab:<id>" 才同步清理指定桌面标签。',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: '可选：方案 id' },
         delete: { type: 'boolean', description: '是否连同方案一起删除' },
+        target: {
+          type: 'string',
+          description: '清理目标："session"（默认，仅本会话）| "tab:<id>"（同步清理指定桌面标签）',
+        },
       },
       additionalProperties: false,
     },
@@ -106,7 +114,7 @@ export const MCP_TOOLS = [
   {
     name: 'open_workspace',
     description:
-      '打开/切换 MCP 的当前工作区（一个 MCP 实例可服务多个项目与 git worktree）。成功返回新仓的精简状态（含 diagnostics 与 alertsByRule）；路径/配置非法时返回 isError，且**旧仓保持不变**。',
+      '打开/切换 MCP 的当前工作区（一个 MCP 实例可服务多个项目与 git worktree）。**默认只打开本地会话，不写共享 recent-workspaces.json，也不触碰桌面端**；display 显式指定才在桌面端后台新开标签（零抢占）。成功返回精简状态（含 diagnostics 与 alertsByRule、sessionId、workspaceId、attachedTo、delivery）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -125,6 +133,16 @@ export const MCP_TOOLS = [
           description: 'Python 导入根（相对 root），可多选',
         },
         includeTests: { type: ['boolean', 'null'], description: '是否采样测试文件' },
+        recordRecent: {
+          type: 'boolean',
+          description: '是否写入共享 recent-workspaces.json，默认 false（会话隔离）',
+        },
+        actor: { type: 'string', description: '可选署名' },
+        display: {
+          type: 'string',
+          enum: ['none', 'new_tab', 'new_window'],
+          description: '是否额外投送到桌面端新标签/新窗口，默认 none（不抢占桌面）',
+        },
       },
       required: ['root'],
       additionalProperties: false,

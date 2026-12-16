@@ -21,6 +21,32 @@ async function getJson(url: string): Promise<Record<string, unknown>> {
   return (await response.json()) as Record<string, unknown>;
 }
 
+async function waitForFrame(
+  frames: Record<string, unknown>[],
+  predicate: (frame: Record<string, unknown>) => boolean,
+  timeoutMs = 3000,
+): Promise<Record<string, unknown>> {
+  const started = Date.now();
+  for (;;) {
+    const hit = frames.find(predicate);
+    if (hit !== undefined) return hit;
+    if (Date.now() - started > timeoutMs) throw new Error('等待 WS 帧超时');
+    await new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 20));
+  }
+}
+
+function collectFrames(socket: WebSocket): Record<string, unknown>[] {
+  const frames: Record<string, unknown>[] = [];
+  socket.on('message', (data: unknown) => {
+    try {
+      frames.push(JSON.parse(String(data)) as Record<string, unknown>);
+    } catch {
+      // 坏帧丢弃
+    }
+  });
+  return frames;
+}
+
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'scada-server-'));
   mkdirSync(join(root, 'src'), { recursive: true });
@@ -246,34 +272,25 @@ describe('WebSocket 推送', () => {
     const url = `${handle?.url ?? ''}`.replace('http', 'ws');
     const socket = new WebSocket(`${url}/ws`);
 
-    const first = await new Promise<Record<string, unknown>>((resolvePromise, reject) => {
-      socket.once('message', (data) => {
-        try {
-          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
-        } catch (error) {
-          reject(error);
-        }
-      });
+    const frames = collectFrames(socket);
+    await new Promise<void>((resolvePromise, reject) => {
+      socket.once('open', () => resolvePromise());
       socket.once('error', reject);
     });
-    expect(first['type']).toBe('state');
-    expect((first['state'] as { snapshot: { files: unknown[] } }).snapshot.files).toHaveLength(1);
-
-    const next = new Promise<Record<string, unknown>>((resolvePromise, reject) => {
-      socket.once('message', (data) => {
-        try {
-          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
-        } catch (error) {
-          reject(error);
-        }
-      });
-      socket.once('error', reject);
-    });
+    const tabsFrame = await waitForFrame(frames, (frame) => frame['type'] === 'tabs');
+    expect(tabsFrame['type']).toBe('tabs');
+    const initial = await waitForFrame(frames, (frame) => frame['type'] === 'state');
+    expect((initial['state'] as { snapshot: { files: unknown[] } }).snapshot.files).toHaveLength(1);
 
     runtime.applyChanges(new Map([['src/b.ts', 'export const b = 2;\n']]));
-    const pushed = await next;
-
-    expect(pushed['type']).toBe('state');
+    const pushed = await waitForFrame(
+      frames,
+      (frame) =>
+        frame['type'] === 'state' &&
+        ((frame['state'] as { delta?: { files?: { added?: string[] } } }).delta?.files?.added ?? []).includes(
+          'src/b.ts',
+        ),
+    );
     const delta = (pushed['state'] as { delta: { files: { added: string[] } } }).delta;
     expect(delta.files.added).toEqual(['src/b.ts']);
 
@@ -325,28 +342,15 @@ describe('空态启动与工作区热切换', () => {
     const wsUrl = `${handle?.url ?? ''}`.replace('http', 'ws');
     const socket = new WebSocket(`${wsUrl}/ws`);
 
-    const first = await new Promise<Record<string, unknown>>((resolvePromise, reject) => {
-      socket.once('message', (data) => {
-        try {
-          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
-        } catch (error) {
-          reject(error);
-        }
-      });
+    const frames = collectFrames(socket);
+    await new Promise<void>((resolvePromise, reject) => {
+      socket.once('open', () => resolvePromise());
       socket.once('error', reject);
     });
-    expect(first['type']).toBe('empty');
-
-    const pushedPromise = new Promise<Record<string, unknown>>((resolvePromise, reject) => {
-      socket.once('message', (data) => {
-        try {
-          resolvePromise(JSON.parse(String(data)) as Record<string, unknown>);
-        } catch (error) {
-          reject(error);
-        }
-      });
-      socket.once('error', reject);
-    });
+    const tabsFrame = await waitForFrame(frames, (frame) => frame['type'] === 'tabs');
+    expect(tabsFrame['type']).toBe('tabs');
+    const initial = await waitForFrame(frames, (frame) => frame['type'] === 'empty');
+    expect(initial['type']).toBe('empty');
 
     const response = await fetch(`${handle?.url ?? ''}/api/workspace/open`, {
       method: 'POST',
@@ -363,7 +367,12 @@ describe('空态启动与工作区热切换', () => {
     expect(state['localRoot']).toBe(root);
     expect((state['snapshot'] as { files: unknown[] }).files).toHaveLength(1);
 
-    const pushed = await pushedPromise;
+    const pushed = await waitForFrame(
+      frames,
+      (frame) =>
+        frame['type'] === 'state' &&
+        (frame['state'] as { localRoot?: string } | undefined)?.localRoot === root,
+    );
     expect(pushed['type']).toBe('state');
     expect((pushed['state'] as { localRoot: string }).localRoot).toBe(root);
 

@@ -68,7 +68,11 @@ export async function runDev(options: DevOptions): Promise<number> {
 
   if (options.mcp) {
     // 交给 Manager：启动即打开该目录，同时保留 open_workspace 动态切仓的能力。
-    const manager = WorkspaceManager.create({ logger: options.logger, initialRuntime: runtime });
+    const manager = WorkspaceManager.create({
+      logger: options.logger,
+      initialRuntime: runtime,
+      recordRecent: false,
+    });
     options.logger.info('MCP stdio 模式：stdout 只输出 JSON-RPC 帧，诊断全部走 stderr');
     await serveMcp({ manager, logger: options.logger });
     return 0;

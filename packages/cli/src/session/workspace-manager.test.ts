@@ -114,4 +114,24 @@ describe('WorkspaceManager · 空态与热切换', () => {
     expect(readRecentWorkspaces().map((item) => item.root)).toEqual([resolve(repoB)]);
     expect(manager.recent().map((item) => item.root)).toEqual([resolve(repoB)]);
   });
+
+  it('最多 8 个标签：第 9 个拒绝且不淘汰旧标签', async () => {
+    manager = WorkspaceManager.create({ logger: silentLogger });
+    const roots: string[] = [];
+    for (let index = 0; index < 8; index += 1) {
+      const dir = join(base, `multi-${index}`);
+      seedRepo(dir, `f${index}.ts`);
+      roots.push(dir);
+      await manager.openTab({ root: dir, projectType: 'ts', recordRecent: false });
+    }
+    expect(manager.tabs()).toHaveLength(8);
+
+    const ninth = join(base, 'multi-8');
+    seedRepo(ninth, 'f8.ts');
+    await expect(
+      manager.openTab({ root: ninth, projectType: 'ts', recordRecent: false }),
+    ).rejects.toThrow(WorkspaceSwitchError);
+    expect(manager.tabs()).toHaveLength(8);
+    expect(manager.tabs().some((tab) => tab.root === resolve(roots[0] ?? ''))).toBe(true);
+  });
 });

@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { appendTabParam } from '../drivers/api-url';
 import type { ApiState } from '../drivers/api-types';
 
 export type MermaidLevel = 'L1' | 'L2' | 'all' | 'impact';
@@ -65,7 +66,7 @@ export interface MermaidPanel {
   readonly change: (patch: Partial<MermaidQuery>) => void;
 }
 
-function exportUrl(query: MermaidQuery, meta: boolean): string {
+function exportUrl(query: MermaidQuery, meta: boolean, tabId: string | null): string {
   const params = new URLSearchParams({ format: 'mmd', level: query.level });
   params.set('direction', query.direction);
   if (query.level === 'L2' && query.layer !== null && query.layer !== '') {
@@ -76,7 +77,7 @@ function exportUrl(query: MermaidQuery, meta: boolean): string {
   if (!query.includeHeader) params.set('includeHeader', '0');
   if (query.proposal === 'none') params.set('proposal', 'none');
   if (meta) params.set('meta', '1');
-  return `/api/export?${params.toString()}`;
+  return appendTabParam(`/api/export?${params.toString()}`, tabId);
 }
 
 interface MetaBody extends Partial<MermaidMetrics> {
@@ -92,6 +93,7 @@ export function useMermaidExport(
   enabled: boolean,
   query: MermaidQuery,
   revision = '',
+  tabId: string | null = null,
 ): MermaidExport {
   const [code, setCode] = useState('');
   const [metrics, setMetrics] = useState<MermaidMetrics | null>(null);
@@ -100,7 +102,7 @@ export function useMermaidExport(
   const [nonce, setNonce] = useState(0);
 
   const metaUrl = useMemo(
-    () => exportUrl(query, true),
+    () => exportUrl(query, true, tabId),
     [
       query.level,
       query.layer,
@@ -109,10 +111,11 @@ export function useMermaidExport(
       query.includeExternal,
       query.includeHeader,
       query.proposal,
+      tabId,
     ],
   );
   const downloadUrl = useMemo(
-    () => exportUrl(query, false),
+    () => exportUrl(query, false, tabId),
     [
       query.level,
       query.layer,
@@ -121,6 +124,7 @@ export function useMermaidExport(
       query.includeExternal,
       query.includeHeader,
       query.proposal,
+      tabId,
     ],
   );
 
@@ -180,6 +184,8 @@ export function useMermaidPanel(input: {
   readonly canvasLayer: string | null;
   readonly showTypeOnly: boolean;
   readonly hasProposal: boolean;
+  /** 正在查看的标签（`?tab=`）；缺省为服务端焦点标签。 */
+  readonly tabId?: string | null;
   /** 预演态指纹：变化即重拉（方案切换 / 落码推进）。 */
   readonly revision?: string;
 }): MermaidPanel {
@@ -201,7 +207,7 @@ export function useMermaidPanel(input: {
     [query, input.canvasLayer, layers],
   );
 
-  const exported = useMermaidExport(open, effective, input.revision ?? '');
+  const exported = useMermaidExport(open, effective, input.revision ?? '', input.tabId ?? null);
 
   const toggle = useCallback(() => {
     // 首次展开时把 type-only 开关对齐画布当前口径（"默认跟随 showTypeOnly"）。

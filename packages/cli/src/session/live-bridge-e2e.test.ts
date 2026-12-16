@@ -103,6 +103,26 @@ async function getJson<T>(url: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+interface TabInfo {
+  readonly tabId: string;
+  readonly root: string;
+  readonly active: boolean;
+  readonly activeProposalId: string | null;
+}
+
+interface TabsBody {
+  readonly activeTabId: string | null;
+  readonly tabs: readonly TabInfo[];
+}
+
+async function getTabs(serverUrl: string): Promise<TabsBody> {
+  return getJson<TabsBody>(`${serverUrl}/api/tabs`);
+}
+
+async function wait(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
 async function waitForFrame(
   from: number,
   predicate: (frame: Frame) => boolean,
@@ -191,27 +211,67 @@ afterEach(async () => {
 });
 
 describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
-  it('场景 A–D：选仓 → 热推提案/合并/清理/上报，全程 WS 实时到达', async () => {
+  it('场景 A–D：选仓 → 默认零抢占 + 显式 target 热推提案/合并/清理/上报，全程 WS 实时到达', async () => {
     const serverUrl = handle?.url ?? '';
     await connectWs(serverUrl);
     const fromOpen = frames.length;
     await manager.open({ root: rootA });
     await waitForFrame(fromOpen, (frame) => frame.type === 'state' && frame.state?.localRoot === rootA);
+    const firstTab = (await getTabs(serverUrl)).tabs[0];
+    expect(firstTab).toBeDefined();
+    const tabId = firstTab?.tabId ?? '';
 
-    // ---- 场景 A：MCP open_workspace + propose_changes 自动发现并热推 ----
+    // ---- 场景 A：MCP open_workspace 会话隔离 + 默认零抢占 + 显式 target 热推 ----
     const opened = await callMcp(mcpManager, 'open_workspace', { root: rootA }, 1);
-    expect(jsonOf<{ root: string }>(opened).root).toBe(rootA);
+    const openedPayload = jsonOf<{
+      root: string;
+      sessionId: string;
+      workspaceId: string;
+      attachedTo: string | null;
+      desktopActiveUnchanged: boolean;
+    }>(opened);
+    expect(openedPayload.root).toBe(rootA);
+    expect(openedPayload.sessionId).toMatch(/^sess-/);
+    expect(openedPayload.workspaceId).not.toBe('');
+    expect(openedPayload.attachedTo).toBeNull();
+    expect(openedPayload.desktopActiveUnchanged).toBe(true);
 
+    // 默认 target='session'：绝不改动桌面端（不产生桌面端 state 帧）
+    const fromDefault = frames.length;
+    const defaultProposed = await callMcp(
+      mcpManager,
+      'propose_changes',
+      { id: 'p-session-only', title: '仅会话', ops: PROPOSAL_OPS },
+      2,
+    );
+    const defaultPayload = jsonOf<{
+      pushedTo: string[];
+      delivery: { target: string; delivered: boolean };
+    }>(defaultProposed);
+    expect(defaultPayload.pushedTo).toEqual([]);
+    expect(defaultPayload.delivery.target).toBe('session');
+    expect(defaultPayload.delivery.delivered).toBe(false);
+    await wait(60);
+    expect(frames.slice(fromDefault).some((frame) => frame.type === 'state')).toBe(false);
+    expect((await getJson<{ activeId: string | null }>(`${serverUrl}/api/proposals`)).activeId).toBeNull();
+
+    // 显式 target='tab:<id>'：热推到桌面标签
     const fromA = frames.length;
     const proposed = await callMcp(
       mcpManager,
       'propose_changes',
-      { id: 'p-live', title: '热推方案', ops: PROPOSAL_OPS },
-      2,
+      { id: 'p-live', title: '热推方案', ops: PROPOSAL_OPS, target: `tab:${tabId}` },
+      3,
     );
-    const proposalPayload = jsonOf<{ id: string; pushedTo: string[] }>(proposed);
+    const proposalPayload = jsonOf<{
+      id: string;
+      pushedTo: string[];
+      delivery: { target: string; delivered: boolean; tabId: string | null };
+    }>(proposed);
     expect(proposalPayload.id).toBe('p-live');
     expect(proposalPayload.pushedTo).toContain(serverUrl);
+    expect(proposalPayload.delivery.delivered).toBe(true);
+    expect(proposalPayload.delivery.tabId).toBe(tabId);
 
     const stateFrame = await waitForFrame(
       fromA,
@@ -232,13 +292,14 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
         id: 'p-live',
         title: '热推方案',
         mode: 'merge',
+        target: `tab:${tabId}`,
         ops: {
           addFiles: [
             { path: 'src/a/extra.ts', decls: [{ kind: 'const', name: 'extra', exported: true }] },
           ],
         },
       },
-      3,
+      4,
     );
     const mergePayload = jsonOf<{ pushedTo: string[] }>(merged);
     expect(mergePayload.pushedTo).toContain(serverUrl);
@@ -254,9 +315,14 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
     );
     expect(single.proposal.ops.addFiles).toHaveLength(2);
 
-    // ---- 场景 C：MCP clear_proposal 同步退出与删除 ----
+    // ---- 场景 C：MCP clear_proposal 显式 target 同步退出与删除 ----
     const fromClear = frames.length;
-    const deactivated = await callMcp(mcpManager, 'clear_proposal', {}, 4);
+    const deactivated = await callMcp(
+      mcpManager,
+      'clear_proposal',
+      { target: `tab:${tabId}` },
+      5,
+    );
     const deactivatePayload = jsonOf<{ activeId: null; pushedTo: string[] }>(deactivated);
     expect(deactivatePayload.activeId).toBeNull();
     expect(deactivatePayload.pushedTo).toContain(serverUrl);
@@ -269,7 +335,12 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
     ).toBeNull();
 
     const fromDelete = frames.length;
-    const removed = await callMcp(mcpManager, 'clear_proposal', { id: 'p-live', delete: true }, 5);
+    const removed = await callMcp(
+      mcpManager,
+      'clear_proposal',
+      { id: 'p-live', delete: true, target: `tab:${tabId}` },
+      6,
+    );
     const removePayload = jsonOf<{ deleted: string; pushedTo: string[] }>(removed);
     expect(removePayload.deleted).toBe('p-live');
     expect(removePayload.pushedTo).toContain(serverUrl);
@@ -290,7 +361,7 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
       mcpManager,
       'report_change',
       { feature: '热推日记', measures: '桌面端落盘', actor: 'vitest' },
-      6,
+      7,
     );
     const reportPayload = jsonOf<{ ok: boolean; feature: string; pushedTo: string[] }>(reported);
     expect(reportPayload.ok).toBe(true);
@@ -307,21 +378,25 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
     expect(journalText.trim().split('\n').filter((line) => line.trim() !== '')).toHaveLength(1);
   });
 
-  it('场景 E：CLI runPropose 无 --url 自动命中随机端口桌面端', async () => {
+  it('场景 E：CLI runPropose 默认零抢占，--deliver new-tab 才后台新开桌面标签', async () => {
     const serverUrl = handle?.url ?? '';
     await manager.open({ root: rootA });
-    const proposalPath = join(fileDir, 'proposal.json');
+    const tab1 = (await getTabs(serverUrl)).tabs[0];
+    expect(tab1).toBeDefined();
+
+    // 默认（deliver 省略）：本地落盘，桌面端标签数不变、焦点不变
+    const localPath = join(fileDir, 'proposal-local.json');
     writeFileSync(
-      proposalPath,
-      JSON.stringify({ id: 'p-cli-live', title: 'CLI 热推', ops: PROPOSAL_OPS }, null, 2),
+      localPath,
+      JSON.stringify({ id: 'p-cli-local', title: 'CLI 本地', ops: PROPOSAL_OPS }, null, 2),
       'utf8',
     );
-
-    const { code } = await captureStdout(() =>
+    const local = await captureStdout(() =>
       runPropose({
         root: rootA,
-        file: proposalPath,
+        file: localPath,
         url: null,
+        deliver: null,
         activate: true,
         json: false,
         includeTests: null,
@@ -333,9 +408,43 @@ describe('live-bridge e2e（随机端口桌面端 + MCP/CLI 热推）', () => {
         logger: silentLogger,
       }),
     );
-    expect(code).toBe(0);
+    expect(local.code).toBe(0);
+    expect((await getTabs(serverUrl)).tabs).toHaveLength(1);
+
+    // --deliver new-tab：后台新标签获得该方案，不抢焦点
+    const proposalPath = join(fileDir, 'proposal.json');
+    writeFileSync(
+      proposalPath,
+      JSON.stringify({ id: 'p-cli-live', title: 'CLI 热推', ops: PROPOSAL_OPS }, null, 2),
+      'utf8',
+    );
+    const delivered = await captureStdout(() =>
+      runPropose({
+        root: rootA,
+        file: proposalPath,
+        url: null,
+        deliver: 'new-tab',
+        activate: true,
+        json: false,
+        includeTests: null,
+        configPath: null,
+        scope: [],
+        tsconfigPath: null,
+        lang: null,
+        pythonPaths: [],
+        logger: silentLogger,
+      }),
+    );
+    expect(delivered.code).toBe(0);
+    const after = await getTabs(serverUrl);
+    expect(after.tabs).toHaveLength(2);
+    expect(after.activeTabId).toBe(tab1?.tabId ?? null);
+    const tab2 = after.tabs.find((tab) => tab.tabId !== tab1?.tabId);
+    expect(tab2?.root).toBe(rootA);
+    expect(tab2?.active).toBe(false);
+    expect(tab2?.activeProposalId).toBe('p-cli-live');
     const listed = await getJson<{ activeId: string | null; proposals: { id: string }[] }>(
-      `${serverUrl}/api/proposals`,
+      `${serverUrl}/api/proposals?tab=${tab2?.tabId ?? ''}`,
     );
     expect(listed.activeId).toBe('p-cli-live');
     expect(listed.proposals.map((item) => item.id)).toContain('p-cli-live');

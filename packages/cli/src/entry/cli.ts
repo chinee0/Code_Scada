@@ -20,6 +20,7 @@ import {
   boolFlag,
   listFlag,
   parseArgs,
+  parseOptionalPort,
   parsePort,
   resolveRoot,
   scopeFlag,
@@ -29,6 +30,7 @@ import { runDev } from './commands/dev.js';
 import { runDiff } from './commands/diff.js';
 import { runExport } from './commands/export.js';
 import { runMcp } from './commands/mcp.js';
+import { runOpen } from './commands/open.js';
 import { runPropose } from './commands/propose.js';
 import { runReport } from './commands/report.js';
 import { runState } from './commands/state.js';
@@ -138,6 +140,19 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
         });
       }
 
+      case 'open': {
+        return await runOpen({
+          ...shared,
+          proposal: stringFlag(flags, 'proposal'),
+          newWindow: boolFlag(flags, 'new-window'),
+          independent: boolFlag(flags, 'independent'),
+          port: parseOptionalPort(flags),
+          readonly: boolFlag(flags, 'readonly'),
+          openBrowser: !boolFlag(flags, 'no-open'),
+          json: boolFlag(flags, 'json'),
+        });
+      }
+
       case 'propose': {
         const file = stringFlag(flags, 'file');
         if (file === null) {
@@ -149,6 +164,7 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           ...shared,
           file,
           url: stringFlag(flags, 'url'),
+          deliver: stringFlag(flags, 'deliver'),
           activate: !boolFlag(flags, 'no-activate'),
           json: boolFlag(flags, 'json'),
         });

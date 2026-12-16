@@ -14,7 +14,9 @@ export const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（
   code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--include-tests] [--json]
   code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
   code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>] [--lang ...] [--python-path <dir>]...
-  code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--no-activate] [--json]
+  code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--deliver none|new-tab|new-window|independent[:port]] [--no-activate] [--json]
+  code-scada open    [--root <dir>] [--proposal <id|file>] [--new-window] [--independent [--port <n>] [--readonly]] [--no-open] [--json] [--lang ...] [--python-path <dir>]...
+                     [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--include-tests]
   code-scada export  [--format md|json|mmd] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
                      [--level L1|L2|all|impact] [--layer <name>] [--direction LR|TB] [--include-type-only] [--include-external] [--no-header] [--max-nodes <n>]
                      [--proposal active|none|<id>]
@@ -27,7 +29,12 @@ export const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（
   diff     对比两个 Git ref（head 省略时与当前工作区）
   report   上报一条意图，服务端自动绑定当刻结构异变
   propose  保存一份拟修改方案并**事前预演**：打印拟增/改/删、预演新增红灯与新环、幻觉自检
-           --file - 从 stdin 读 JSON；探测到同仓库 dev/Desktop 时热推大屏，否则本地落盘
+           --file - 从 stdin 读 JSON；默认只在本地落盘预演、**不抢占桌面端**（检测到桌面端时 stderr 提示）
+           --deliver new-tab|new-window 投送到桌面端后台新标签/新窗口；independent[:port] 起独立只读观察服务
+           --url <url> 直推指定地址（向后兼容）；--json 顶层为 {proposal,evaluation,progress,context,delivery}
+  open     把仓库（可带 --proposal 方案 id 或方案 JSON 文件）打开到桌面端后台新标签；无桌面端时退出码 2
+           --independent 在本进程起独立观察服务（默认随机端口，可 --port 指定；--readonly 全接口只读）
+           --new-window 让桌面端为新标签开新窗口；--no-open 不自动打开浏览器；--json 输出机器可读结果
   export   导出 Journal 存档（--current 导出当刻异变；--format mmd 导出 Mermaid 结构图）
            --proposal active 时导出拟修改的预演态，none 强制只导真实代码
   mcp      以 MCP stdio 服务运行（stdout 只输出 JSON-RPC 帧）

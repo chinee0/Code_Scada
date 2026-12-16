@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildNativeEditorUri, parseInitialRoot } from './desktop-helpers.js';
+import { buildNativeEditorUri, isOwnServerUrl, parseInitialRoot } from './desktop-helpers.js';
 
 describe('parseInitialRoot', () => {
   it('支持 --root <dir>', () => {
@@ -14,6 +14,27 @@ describe('parseInitialRoot', () => {
     expect(parseInitialRoot(['electron', 'main.js'])).toBeNull();
     expect(parseInitialRoot(['--root'])).toBeNull();
     expect(parseInitialRoot(['--root='])).toBeNull();
+  });
+});
+
+describe('isOwnServerUrl 多窗口深链校验', () => {
+  it('只放行本服务 http 源 + 首页路径（可带 ?tab=&readonly=）', () => {
+    expect(isOwnServerUrl('http://127.0.0.1:52870/', 'http://127.0.0.1:52870')).toBe(true);
+    expect(
+      isOwnServerUrl('http://127.0.0.1:52870/?tab=tab-1&readonly=1', 'http://127.0.0.1:52870'),
+    ).toBe(true);
+    expect(isOwnServerUrl('http://127.0.0.1:52870/index.html?tab=x', 'http://127.0.0.1:52870')).toBe(
+      true,
+    );
+  });
+
+  it('拒绝其它端口/协议、非首页路径与畸形地址', () => {
+    expect(isOwnServerUrl('http://127.0.0.1:6205/', 'http://127.0.0.1:52870')).toBe(false);
+    expect(isOwnServerUrl('https://127.0.0.1:52870/', 'http://127.0.0.1:52870')).toBe(false);
+    expect(isOwnServerUrl('http://example.com/', 'http://127.0.0.1:52870')).toBe(false);
+    expect(isOwnServerUrl('http://127.0.0.1:52870/api/state', 'http://127.0.0.1:52870')).toBe(false);
+    expect(isOwnServerUrl('not a url', 'http://127.0.0.1:52870')).toBe(false);
+    expect(isOwnServerUrl('http://127.0.0.1:52870/', 'not a url')).toBe(false);
   });
 });
 

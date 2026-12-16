@@ -6,7 +6,7 @@ import type { ApiState, ApiWorkspaceInfo } from '../drivers/api-types';
 import type { HostBridge } from '../drivers/host-bridge';
 import type { Level } from '../drivers/level';
 import type { MermaidPanel } from '../session/useMermaidExport';
-import type { WorkspaceOpenInput } from '../session/useScadaSession';
+import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
 import { MermaidPopover } from './MermaidPopover';
 import { WorkspaceQuickSwitch, workspaceLanguage } from './WorkspaceSwitcher';
 
@@ -14,8 +14,15 @@ interface StatusBarProps {
   readonly state: ApiState;
   readonly workspace: ApiWorkspaceInfo | null;
   readonly bridge: HostBridge;
-  readonly onOpenWorkspace: (input: WorkspaceOpenInput) => Promise<{ ok: boolean; error?: string }>;
+  readonly onOpenWorkspace: (
+    input: WorkspaceOpenInput,
+    mode: WorkspaceOpenMode,
+  ) => Promise<{ ok: boolean; error?: string }>;
   readonly connected: boolean;
+  /** 全局方案收件箱入口（打开时由会话钩子拉取 GET /api/inbox）。 */
+  readonly inbox: { readonly open: boolean; readonly toggle: () => void };
+  /** 只读观察：打开/切换项目与重置基线等写操作禁用。 */
+  readonly readonly?: boolean;
   readonly level: Level;
   readonly onlyChanged: boolean;
   readonly view: 'layered' | 'all';
@@ -89,8 +96,9 @@ export function StatusBar(props: StatusBarProps) {
 
   const openWorkspace = async (
     input: WorkspaceOpenInput,
+    mode: WorkspaceOpenMode,
   ): Promise<{ ok: boolean; error?: string }> => {
-    const result = await props.onOpenWorkspace(input);
+    const result = await props.onOpenWorkspace(input, mode);
     if (result.ok) setSwitcherOpen(false);
     return result;
   };
@@ -107,18 +115,21 @@ export function StatusBar(props: StatusBarProps) {
       ? `${state.git.branch} @ ${state.git.head === null ? '—' : state.git.head.slice(0, 7)}`
       : (state.git.reason ?? '非 Git 仓库');
 
+  const readonly = props.readonly === true;
   return (
-    <header className="statusbar">
+    <header className={`statusbar${readonly ? ' readonly' : ''}`}>
       <span className="brand">Code SCADA</span>
+      {readonly ? <span className="readonly-pill">只读</span> : null}
       <div className="workspace-anchor" ref={anchorRef}>
         <button
           type="button"
           className={`repo-pill${switcherOpen ? ' open' : ''}`}
+          disabled={readonly}
           onClick={() => {
             setSwitcherOpen((value) => !value);
             mmd.close();
           }}
-          title="切换工作区（热切换，不会重启服务）"
+          title={readonly ? '只读观察模式：不能打开或切换项目' : '切换工作区（热切换，不会重启服务）'}
           aria-expanded={switcherOpen}
         >
           <span className="repo-name">{repoName(state.localRoot)}</span>
@@ -204,6 +215,15 @@ export function StatusBar(props: StatusBarProps) {
       </button>
       <button
         type="button"
+        className={`inbox-trigger${props.inbox.open ? ' active' : ''}`}
+        onClick={props.inbox.toggle}
+        title="全局方案收件箱：扫描所有工作区的拟修改方案（含 Agent worktree）"
+        aria-expanded={props.inbox.open}
+      >
+        收件箱
+      </button>
+      <button
+        type="button"
         className={`proposal-trigger${props.proposal.active ? ' active' : ''}`}
         onClick={props.proposal.toggle}
         title="拟修改：导入方案 JSON、查看预演告警与落地进度（只预览，不改代码）"
@@ -235,8 +255,9 @@ export function StatusBar(props: StatusBarProps) {
       <button
         type="button"
         className="danger"
+        disabled={readonly}
         onClick={props.onResetBaseline}
-        title="把基线顶到当前状态（之后所有异变从这里算）"
+        title={readonly ? '只读观察模式：不能重置基线' : '把基线顶到当前状态（之后所有异变从这里算）'}
       >
         重置基线
       </button>

@@ -1,30 +1,27 @@
 /**
- * 本地 HTTP / WS 服务壳。
+ * 本地 HTTP / WS 服务壳（v0.8-A：多标签 + 只读观察 + 按标签隔离的 WS 推送）。
  *
  * 只做生命周期与推送广播：路由在 `routes.ts`，业务在 `session/`。
- * 用原生 `node:http` + `ws`，不引框架：路由一共十条，框架的价值抵不过它带进来的依赖面。
+ * 用原生 `node:http` + `ws`，不引框架。
  *
- * 服务注册（`register: 'dev' | 'desktop'`）：监听成功后把真实端口与当前 `localRoot`
- * 写进用户级注册表，CLI / MCP 据此发现并热推；`localRoot` 真正变化时才更新注册表
- * （普通源码保存会触发大量状态重算，绝不能每次都写盘）。关闭时同步注销，不留残留。
+ * WS 绑定规则：连接可用 `/ws?tab=<tabId>` 绑定某标签；收到 `state` / `journal` 帧
+ * 仅当 `boundTabId === 事件标签`，未绑定标签的连接只收当前焦点标签的帧。
+ * 注册表函数在 `server-registry.ts`（按指纹节流写盘）。
  */
 
-import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 
 import { WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
 
-import {
-  normalizeRootKey,
-  registerServerInstance,
-  unregisterServerInstance,
-} from '../../session/live-bridge.js';
-import type { ActiveServerKind, ActiveServerRecord } from '../../session/live-bridge.js';
+import type { ActiveServerKind } from '../../session/live-bridge.js';
 import { WorkspaceManager } from '../../session/workspace-manager.js';
-import type { RuntimeState, WorkspaceRuntime } from '../../session/workspace-session.js';
+import type { WorkspaceRuntime } from '../../session/workspace-session.js';
 import type { Logger } from '../../shared/log.js';
 import { handleRequest } from './routes.js';
+import type { RouteContext } from './routes.js';
+import { attachServerRegistration } from './server-registry.js';
 
 export interface ServerOptions {
   /** 桌面端热切换入口；与 `runtime` 二选一。 */
@@ -36,6 +33,10 @@ export interface ServerOptions {
   readonly logger: Logger;
   /** 写入运行中服务注册表的身份；**默认 `false`**（直接调 startServer 的单测不落盘）。 */
   readonly register?: ActiveServerKind | false;
+  /** 只读观察实例：所有非 GET/HEAD 请求一律 403。 */
+  readonly readonly?: boolean;
+  /** 多窗口预留：`target="new_window"` 时由壳层打开新窗口；返回是否已打开。 */
+  readonly onOpenWindow?: (url: string, tabId: string) => boolean | Promise<boolean>;
 }
 
 export interface ServerHandle {
@@ -64,13 +65,19 @@ function resolveManager(options: ServerOptions): WorkspaceManager {
   throw new Error('startServer 需要 manager 或 runtime');
 }
 
+function sendTo(socket: WebSocket, payload: unknown): void {
+  if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(payload));
+}
+
 export async function startServer(options: ServerOptions): Promise<ServerHandle> {
   const { logger } = options;
   const manager = resolveManager(options);
   const host = options.host ?? '127.0.0.1';
+  const serverReadonly = options.readonly === true;
+  let baseUrl = '';
 
   const server: Server = createServer((request, response) => {
-    void handleRequest(request, response, context).catch((error: unknown) => {
+    void handleRequest(request, response, makeContext()).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       logger.error(`请求处理失败 ${request.method ?? '?'} ${request.url ?? '?'}: ${message}`);
       if (!response.headersSent) sendJson(response, 500, { error: message });
@@ -79,21 +86,64 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
   });
 
   const wss = new WebSocketServer({ server, path: '/ws' });
+  /** 每个 socket 绑定的标签 id；`null` = 只跟当前焦点标签。 */
+  const bindings = new Map<WebSocket, string | null>();
   const broadcast = (payload: unknown): void => {
-    const text = JSON.stringify(payload);
-    for (const client of wss.clients) {
-      if (client.readyState === client.OPEN) client.send(text);
+    for (const client of wss.clients) sendTo(client, payload);
+  };
+  const broadcastToTab = (tabId: string, payload: unknown): void => {
+    for (const [socket, bound] of bindings) {
+      if (bound === tabId || (bound === null && tabId === manager.activeTabId)) {
+        sendTo(socket, payload);
+      }
     }
   };
-  const context = { manager, logger, host, broadcast };
-
-  wss.on('connection', (socket) => {
-    const state = manager.state;
-    socket.send(JSON.stringify(state === null ? { type: 'empty' } : { type: 'state', state }));
+  const makeContext = (): RouteContext => ({
+    manager,
+    logger,
+    host,
+    baseUrl,
+    readonly: serverReadonly,
+    ...(options.onOpenWindow === undefined ? {} : { onOpenWindow: options.onOpenWindow }),
+    broadcastToTab,
   });
 
-  const unsubscribe = manager.onChange((state) => {
-    broadcast(state === null ? { type: 'empty' } : { type: 'state', state });
+  wss.on('connection', (socket, request) => {
+    const raw = new URL(request.url ?? '/ws', 'http://localhost').searchParams.get('tab');
+    const bound = raw === null || raw === '' ? null : raw;
+    bindings.set(socket, bound);
+    socket.on('close', () => {
+      bindings.delete(socket);
+    });
+
+    const activeId = manager.activeTabId;
+    sendTo(socket, {
+      type: 'tabs',
+      activeTabId: activeId,
+      tabs: manager.tabs(),
+      readonly: serverReadonly,
+    });
+    const runtime = bound === null ? manager.current : manager.runtimeFor(bound);
+    if (runtime === null) sendTo(socket, { type: 'empty' });
+    else sendTo(socket, { type: 'state', tabId: bound ?? activeId, state: runtime.state });
+  });
+
+  const unsubscribe = manager.onTabEvent((event) => {
+    if (event.kind === 'tabs') {
+      broadcast({ type: 'tabs', activeTabId: event.activeTabId, tabs: event.tabs, readonly: serverReadonly });
+      return;
+    }
+    if (event.kind === 'empty') {
+      broadcast({ type: 'empty' });
+      return;
+    }
+    // 只有绑定该标签的连接，或"未绑定且该标签就是当前焦点"的连接才收 state。
+    const frame = { type: 'state', tabId: event.tabId, state: event.state };
+    for (const [socket, bound] of bindings) {
+      if (bound === event.tabId || (bound === null && event.tabId === manager.activeTabId)) {
+        sendTo(socket, frame);
+      }
+    }
   });
 
   await new Promise<void>((resolvePromise, reject) => {
@@ -109,58 +159,33 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
 
   const address = server.address();
   const port = typeof address === 'object' && address !== null ? address.port : options.port;
-  const url = `http://${host}:${port}`;
+  baseUrl = `http://${host}:${port}`;
 
-  // ---- 服务注册（默认关闭；只有 dev / desktop 入口打开）----
+  // ---- 服务注册（默认关闭；只有 dev / desktop / standalone 入口打开）----
   let cleanupRegistration: (() => void) | null = null;
-  if (options.register === 'dev' || options.register === 'desktop') {
-    const kind: ActiveServerKind = options.register;
-    const id = `${process.pid}-${port}-${randomUUID().slice(0, 8)}`;
-    const startedAt = new Date().toISOString();
-    const recordFor = (state: RuntimeState | null): ActiveServerRecord => ({
-      id,
+  if (options.register !== undefined && options.register !== false) {
+    cleanupRegistration = attachServerRegistration({
+      manager,
+      kind: options.register,
+      readonly: serverReadonly,
       pid: process.pid,
-      url,
       port,
       host,
-      kind,
-      localRoot: state?.localRoot ?? null,
-      startedAt,
-      updatedAt: new Date().toISOString(),
+      url: baseUrl,
+      logger,
     });
-
-    let lastRootKey = normalizeRootKey(manager.state?.localRoot ?? null);
-    registerServerInstance(recordFor(manager.state), logger);
-
-    const unsubscribeRegistration = manager.onChange((state) => {
-      const nextRootKey = normalizeRootKey(state?.localRoot ?? null);
-      // 只有"换了仓库"才写注册表：源码保存引发的频繁重算不该刷新 updatedAt。
-      if (nextRootKey === lastRootKey) return;
-      lastRootKey = nextRootKey;
-      registerServerInstance(recordFor(state), logger);
-    });
-
-    const onExit = (): void => {
-      unregisterServerInstance(id, logger);
-    };
-    process.once('exit', onExit);
-
-    cleanupRegistration = () => {
-      unsubscribeRegistration();
-      process.off('exit', onExit);
-      unregisterServerInstance(id, logger);
-    };
   }
 
   return {
     port,
-    url,
+    url: baseUrl,
     async close(): Promise<void> {
       unsubscribe();
       if (cleanupRegistration !== null) {
         cleanupRegistration();
         cleanupRegistration = null;
       }
+      bindings.clear();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolvePromise) => {
         wss.close(() => resolvePromise());

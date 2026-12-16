@@ -16,7 +16,8 @@ import type {
   ProjectType,
 } from '../drivers/api-types';
 import type { HostBridge } from '../drivers/host-bridge';
-import type { WorkspaceOpenInput } from '../session/useScadaSession';
+import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
+import { WorkspaceRecent } from './WorkspaceRecent';
 
 interface OpenResult {
   readonly ok: boolean;
@@ -27,7 +28,7 @@ interface WorkspaceFormProps {
   readonly variant: 'welcome' | 'compact';
   readonly bridge: HostBridge;
   readonly workspace: ApiWorkspaceInfo | null;
-  readonly onOpen: (input: WorkspaceOpenInput) => Promise<OpenResult>;
+  readonly onOpen: (input: WorkspaceOpenInput, mode: WorkspaceOpenMode) => Promise<OpenResult>;
 }
 
 interface TypeOption {
@@ -55,6 +56,8 @@ function splitScope(text: string): string[] {
     .map((item) => item.trim())
     .filter((item) => item !== '');
 }
+
+
 
 export function workspaceTypeShort(projectType: ProjectType): string {
   if (projectType === 'ts') return 'TS';
@@ -133,11 +136,14 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
   const recent = workspace?.recent ?? [];
   const types = compact ? COMPACT_TYPES : TYPE_OPTIONS;
 
-  const open = async (input: WorkspaceOpenInput): Promise<void> => {
+  const open = async (
+    input: WorkspaceOpenInput,
+    mode: WorkspaceOpenMode = 'new_tab',
+  ): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      const result = await onOpen(input);
+      const result = await onOpen(input, mode);
       if (!result.ok) setError(result.error ?? '打开失败');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -146,21 +152,29 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
     }
   };
 
-  const submit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
+  const submitWith = (mode: WorkspaceOpenMode): void => {
     const trimmed = root.trim();
     if (trimmed === '') {
       setError('请先选择或粘贴项目目录');
       return;
     }
-    void open({
-      root: trimmed,
-      projectType,
-      scope: splitScope(scopeText),
-      configPath: configPath.trim() === '' ? null : configPath.trim(),
-      tsconfigPath: null,
-      includeTests: includeTests ? true : null,
-    });
+    void open(
+      {
+        root: trimmed,
+        projectType,
+        scope: splitScope(scopeText),
+        configPath: configPath.trim() === '' ? null : configPath.trim(),
+        tsconfigPath: null,
+        includeTests: includeTests ? true : null,
+        restoreLastProposal: true,
+      },
+      mode,
+    );
+  };
+
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    submitWith('new_tab');
   };
 
   const pickDirectory = async (): Promise<void> => {
@@ -173,15 +187,19 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
     }
   };
 
-  const reopenRecent = (item: ApiRecentWorkspace): void => {
-    void open({
-      root: item.root,
-      projectType: item.projectType,
-      scope: item.scope,
-      configPath: item.configPath,
-      tsconfigPath: item.tsconfigPath,
-      includeTests: item.includeTests,
-    });
+  const reopenRecent = (item: ApiRecentWorkspace, mode: WorkspaceOpenMode = 'new_tab'): void => {
+    void open(
+      {
+        root: item.root,
+        projectType: item.projectType,
+        scope: item.scope,
+        configPath: item.configPath,
+        tsconfigPath: item.tsconfigPath,
+        includeTests: item.includeTests,
+        restoreLastProposal: true,
+      },
+      mode,
+    );
   };
 
   return (
@@ -279,34 +297,59 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
         </div>
       )}
 
-      <button type="submit" className="ws-primary" disabled={busy}>
-        {busy ? '正在扫描…' : compact ? '切换' : '打开项目'}
-      </button>
+      <div className="ws-actions">
+        {compact ? (
+          <>
+            <button
+              type="button"
+              className="ws-secondary"
+              disabled={busy}
+              onClick={() => submitWith('current')}
+            >
+              当前标签切换
+            </button>
+            <button
+              type="button"
+              className="ws-secondary"
+              disabled={busy}
+              onClick={() => submitWith('new_tab')}
+            >
+              新标签打开
+            </button>
+            <button
+              type="button"
+              className="ws-secondary"
+              disabled={busy}
+              onClick={() => submitWith('new_window')}
+            >
+              新窗口打开
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="submit" className="ws-primary" disabled={busy}>
+              {busy ? '正在扫描…' : '打开项目'}
+            </button>
+            <button
+              type="button"
+              className="ws-secondary"
+              disabled={busy}
+              onClick={() => submitWith('new_window')}
+            >
+              新窗口打开
+            </button>
+          </>
+        )}
+      </div>
       {error === null ? null : <div className="ws-error">{error}</div>}
 
-      {recent.length === 0 ? null : (
-        <div className="ws-recent">
-          <div className="ws-divider" />
-          <div className="ws-recent-title">最近项目</div>
-          <div className="ws-recent-list">
-            {recent.slice(0, compact ? 5 : 10).map((item) => (
-              <button
-                key={`${item.root}|${item.openedAt}`}
-                type="button"
-                className="ws-recent-row"
-                onClick={() => reopenRecent(item)}
-                disabled={busy}
-              >
-                <span className="ws-recent-main">
-                  <b>{item.name}</b>
-                  <span className="mono">{item.root}</span>
-                </span>
-                <span className="ws-tag">{workspaceBadge(item)}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+      <WorkspaceRecent
+        recent={recent}
+        compact={compact}
+        busy={busy}
+        badgeOf={workspaceBadge}
+        onReopen={(item, mode) => reopenRecent(item, mode)}
+      />
     </form>
   );
 }

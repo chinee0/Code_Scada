@@ -14,7 +14,16 @@ import { dirname, join } from 'node:path';
 
 import { stateRoot } from './scada-dir.js';
 
-export type ActiveServerKind = 'desktop' | 'dev';
+export type ActiveServerKind = 'desktop' | 'dev' | 'standalone';
+
+/** 多标签宿主中的一个标签（注册表登记用；用于按标签找服务 / 跨仓投送）。 */
+export interface ActiveServerTab {
+  readonly tabId: string;
+  readonly localRoot: string;
+  readonly configPath: string | null;
+  readonly scope: readonly string[];
+  readonly activeProposalId: string | null;
+}
 
 export interface ActiveServerRecord {
   readonly id: string;
@@ -26,6 +35,10 @@ export interface ActiveServerRecord {
   readonly localRoot: string | null;
   readonly startedAt: string;
   readonly updatedAt: string;
+  /** 只读观察实例：任何写操作一律 403，投送时也跳过它。 */
+  readonly readonly?: boolean;
+  /** 该服务当前持有的全部标签；旧记录无此字段。 */
+  readonly tabs?: readonly ActiveServerTab[];
 }
 
 export function activeServersFile(): string {
@@ -50,6 +63,23 @@ function readNullableString(value: unknown): string | null | undefined {
   return undefined;
 }
 
+function parseTab(value: unknown): ActiveServerTab | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const r = value as Record<string, unknown>;
+  const tabId = r['tabId'];
+  const localRoot = r['localRoot'];
+  if (typeof tabId !== 'string' || tabId.trim() === '') return null;
+  if (typeof localRoot !== 'string' || localRoot.trim() === '') return null;
+  const scope = r['scope'];
+  return {
+    tabId,
+    localRoot,
+    configPath: typeof r['configPath'] === 'string' ? r['configPath'] : null,
+    scope: Array.isArray(scope) && scope.every((item) => typeof item === 'string') ? (scope as string[]) : [],
+    activeProposalId: typeof r['activeProposalId'] === 'string' ? r['activeProposalId'] : null,
+  };
+}
+
 function parseRecord(value: unknown): ActiveServerRecord | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -62,18 +92,35 @@ function parseRecord(value: unknown): ActiveServerRecord | null {
   const localRoot = readNullableString(record['localRoot']);
   const startedAt = record['startedAt'];
   const updatedAt = record['updatedAt'];
+  const rawTabs = record['tabs'];
 
   if (typeof id !== 'string' || id.trim() === '') return null;
   if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) return null;
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 0 || port > 65535) return null;
   if (typeof host !== 'string' || host.trim() === '') return null;
-  if (kind !== 'desktop' && kind !== 'dev') return null;
+  if (kind !== 'desktop' && kind !== 'dev' && kind !== 'standalone') return null;
   if (localRoot === undefined) return null;
   if (typeof startedAt !== 'string' || startedAt.trim() === '') return null;
   if (typeof updatedAt !== 'string' || updatedAt.trim() === '') return null;
 
-  return { id, pid, url, port, host, kind, localRoot, startedAt, updatedAt };
+  let tabs: readonly ActiveServerTab[] | undefined;
+  if (Array.isArray(rawTabs)) {
+    tabs = rawTabs.map(parseTab).filter((item): item is ActiveServerTab => item !== null);
+  }
+  return {
+    id,
+    pid,
+    url,
+    port,
+    host,
+    kind,
+    localRoot,
+    startedAt,
+    updatedAt,
+    ...(record['readonly'] === true ? { readonly: true } : {}),
+    ...(tabs === undefined ? {} : { tabs }),
+  };
 }
 
 /** 文件不存在 / JSON 损坏 / 顶层不是数组 → `[]`（不是错误）。逐条校验，非法项丢弃。 */

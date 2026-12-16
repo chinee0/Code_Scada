@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { appendTabParam } from '../drivers/api-url';
 import {
   PLAN_STATUS_LABEL,
   PLAN_STATUS_MARK,
@@ -21,6 +22,9 @@ interface ProposalPanelProps {
   readonly proposals: readonly ApiProposalSummary[];
   readonly active: ApiActiveProposal | null;
   readonly busy: boolean;
+  /** 只读观察：导入 / 激活 / 删除 / 退出预览全部禁用。 */
+  readonly readonly?: boolean;
+  readonly tabId?: string | null;
   readonly error: string | null;
   readonly onActivate: (id: string) => void;
   readonly onDeactivate: () => void;
@@ -189,6 +193,8 @@ export function PanelTabs({
 
 export function ProposalPanel(props: ProposalPanelProps) {
   const { proposals, active, busy, error } = props;
+  const readonly = props.readonly === true;
+  const tabId = props.tabId ?? null;
   const [importOpen, setImportOpen] = useState(proposals.length === 0);
   const [text, setText] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
@@ -229,21 +235,23 @@ export function ProposalPanel(props: ProposalPanelProps) {
             className={proposal.active ? 'active' : ''}
             title={`${proposal.title}（点击切换预演）`}
             onClick={() => props.onActivate(proposal.id)}
-            disabled={busy}
+            disabled={busy || readonly}
           >
             {proposal.title}
           </button>
         ))}
-        <button
-          type="button"
-          className="pp-import-toggle"
-          onClick={() => setImportOpen((value) => !value)}
-        >
-          {importOpen ? '收起' : '+ 导入 JSON'}
-        </button>
+        {readonly ? null : (
+          <button
+            type="button"
+            className="pp-import-toggle"
+            onClick={() => setImportOpen((value) => !value)}
+          >
+            {importOpen ? '收起' : '+ 导入 JSON'}
+          </button>
+        )}
       </div>
 
-      {importOpen ? (
+      {importOpen && !readonly ? (
         <div className="proposal-import">
           <textarea
             className="mono"
@@ -279,8 +287,9 @@ export function ProposalPanel(props: ProposalPanelProps) {
 
       {active === null ? (
         <p className="empty">
-          还没有激活的方案。粘一份 JSON 进来，或点上面的方案名切换预演——
-          预演只影响这张图，不会改你的代码。
+          {readonly
+            ? '只读观察模式：当前标签没有激活的方案（方案操作已禁用）。'
+            : '还没有激活的方案。粘一份 JSON 进来，或点上面的方案名切换预演——预演只影响这张图，不会改你的代码。'}
         </p>
       ) : (
         <>
@@ -301,7 +310,7 @@ export function ProposalPanel(props: ProposalPanelProps) {
             </button>
             <a
               className="pp-download"
-              href="/api/export?format=mmd&level=impact&proposal=active"
+              href={appendTabParam('/api/export?format=mmd&level=impact&proposal=active', tabId)}
               download
             >
               下载 .mmd
@@ -309,12 +318,16 @@ export function ProposalPanel(props: ProposalPanelProps) {
             <button
               type="button"
               className="danger"
-              disabled={busy}
+              disabled={busy || readonly}
               onClick={() => props.onRemove(active.proposal.id)}
             >
               删除方案
             </button>
-            <button type="button" disabled={busy} onClick={props.onDeactivate}>
+            <button
+              type="button"
+              disabled={busy || readonly}
+              onClick={props.onDeactivate}
+            >
               退出预览
             </button>
           </div>

@@ -11,6 +11,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 
+import { appendTabParam } from '../drivers/api-url';
 import type { ApiState } from '../drivers/api-types';
 import { copyText, fencedMermaid } from '../drivers/clipboard';
 import type { ApiActiveProposal, ApiProposalSummary } from '../drivers/proposal-types';
@@ -58,6 +59,10 @@ function errorOf(body: Record<string, unknown>, fallback: string): string {
 
 export function useProposals(input: {
   readonly state: ApiState | null;
+  /** 正在查看的标签（`?tab=`）；缺省为服务端焦点标签。 */
+  readonly tabId?: string | null;
+  /** 只读观察：写操作在本地拒绝（服务端同样会 403）。 */
+  readonly readonly?: boolean;
   /** 激活 / 导入成功时回调：调用方据此清掉版本对比、切到拟修改面板。 */
   readonly onEnter?: () => void;
 }): ProposalsApi {
@@ -67,6 +72,8 @@ export function useProposals(input: {
   const proposals = input.state?.proposals ?? [];
   const active = input.state?.activeProposal ?? null;
   const onEnter = input.onEnter;
+  const tabId = input.tabId ?? null;
+  const readOnly = input.readonly === true;
 
   /** 真实态 + 预演覆盖：字段名保持一致，`ui/` 与 `graph/` 不需要分支。 */
   const effectiveState = useMemo<ApiState | null>(() => {
@@ -86,6 +93,10 @@ export function useProposals(input: {
 
   const run = useCallback(
     async (url: string, init: RequestInit, fallback: string): Promise<boolean> => {
+      if (readOnly) {
+        setError('只读观察模式禁止修改操作');
+        return false;
+      }
       setBusy(true);
       setError(null);
       try {
@@ -102,34 +113,46 @@ export function useProposals(input: {
         setBusy(false);
       }
     },
-    [],
+    [readOnly],
   );
 
   const activate = useCallback(
     async (id: string): Promise<void> => {
       const ok = await run(
-        `/api/proposals/${encodeURIComponent(id)}/activate`,
+        appendTabParam(`/api/proposals/${encodeURIComponent(id)}/activate`, tabId),
         { method: 'POST' },
         '激活失败',
       );
       if (ok) onEnter?.();
     },
-    [run, onEnter],
+    [run, onEnter, tabId],
   );
 
   const deactivate = useCallback(async (): Promise<void> => {
-    await run('/api/proposals/deactivate', { method: 'POST' }, '退出预览失败');
-  }, [run]);
+    await run(
+      appendTabParam('/api/proposals/deactivate', tabId),
+      { method: 'POST' },
+      '退出预览失败',
+    );
+  }, [run, tabId]);
 
   const remove = useCallback(
     async (id: string): Promise<void> => {
-      await run(`/api/proposals/${encodeURIComponent(id)}`, { method: 'DELETE' }, '删除失败');
+      await run(
+        appendTabParam(`/api/proposals/${encodeURIComponent(id)}`, tabId),
+        { method: 'DELETE' },
+        '删除失败',
+      );
     },
-    [run],
+    [run, tabId],
   );
 
   const importJson = useCallback(
     async (rawText: string): Promise<{ readonly ok: boolean; readonly error?: string }> => {
+      if (readOnly) {
+        setError('只读观察模式禁止修改操作');
+        return { ok: false, error: '只读观察模式禁止修改操作' };
+      }
       setError(null);
       let parsed: unknown;
       try {
@@ -141,7 +164,7 @@ export function useProposals(input: {
       }
       setBusy(true);
       try {
-        const call = await callJson('/api/proposals', {
+        const call = await callJson(appendTabParam('/api/proposals', tabId), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ proposal: parsed, activate: true }),
@@ -161,14 +184,14 @@ export function useProposals(input: {
         setBusy(false);
       }
     },
-    [onEnter],
+    [onEnter, tabId, readOnly],
   );
 
   const copyImpactMermaid = useCallback(async (): Promise<boolean> => {
     setError(null);
     try {
       const call = await callJson(
-        '/api/export?format=mmd&level=impact&proposal=active&meta=1',
+        appendTabParam('/api/export?format=mmd&level=impact&proposal=active&meta=1', tabId),
       );
       const code = call.body['code'];
       if (!call.ok || typeof code !== 'string') {
@@ -182,7 +205,7 @@ export function useProposals(input: {
       setError(messageOf(cause));
       return false;
     }
-  }, []);
+  }, [tabId]);
 
   const clearError = useCallback(() => setError(null), []);
 

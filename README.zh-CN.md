@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-501%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-542%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -18,7 +18,7 @@
 
 <img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 层间态势总览" width="100%" />
 
-<sub><em>Code SCADA 正在监视自身四包十四层的单向架构（<code>115 个文件</code> · <code>14 层</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
+<sub><em>Code SCADA 正在监视自身四包十四层的单向架构（<code>152 个文件</code> · <code>14 层</code> · <code>0 红灯</code> · <code>0 提示</code>），采用 ELK 正交避障走线。</em></sub>
 
 </div>
 
@@ -62,9 +62,13 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 - **双时间尺度观测**：`fs.watch` + WebSocket 实时追踪未提交改动；同时可在**版本轴**内直接对比任意 Git commit / tag / branch，把历史结构异变直接渲染到主画布，并支持一键导出 Markdown / JSON 报告。
 - **零配置开箱即用 + 可选 `scada.yaml`**：没有配置文件时自动按目录推导分层，并开启内置稳态观测（运行时循环依赖与大文件阈值）；放入 `scada.yaml` 后即可开启自定义分层、跨层白名单/禁区与 `fileKinds` 职责检查。
 - **Python 3 静态 AST（WASM 懒加载）**：通过 `--lang python` / `--lang ts,python`（或 `scada.yaml` 的 `sampling.languages`）启用。Python 文件完全在进程内由按需加载的 Tree-sitter WASM 解析，纯 TS 仓库永不加载 WASM 二进制。支持可重复 `--python-path <dir>`、从 `pyproject.toml`（`[tool.pyright]`、`[tool.setuptools.packages.find]`、`[tool.pytest.ini_options]`）与 `pyrightconfig.json`（`extraPaths` 及 `executionEnvironments[].extraPaths`）自动发现源码根，识别常规 `src/` 布局与 PEP 420 命名空间包。`if TYPE_CHECKING:` 内导入判定为 `typeOnly`；函数/类方法体内的导入标记 `deferred: true`——仍会触发跨层红灯，但默认不进入 `noCycles`，仅当 `rules.deferredCycles: true` 时才参与环检测。Python 源码根失配会输出可操作诊断；Git 历史对比使用该 commit 自身的 `pyproject.toml` / `pyrightconfig.json` 解析 Python 边，并以 `--python-path` / `python.sourceRoots` 隔离历史缓存指纹。
-- **极薄 Electron 桌面端（`packages/desktop`，<150 行）**：`pnpm desktop` 打开原生窗口，欢迎页提供系统文件夹选择器、项目类型（`Auto / TS / Python / Mixed`）、Scope 与最近项目，并复用同一套本地服务与 Web 大屏。顶栏胶囊可在不重启服务的情况下热切换工作区。`packages/web` 保持零 Electron 耦合：桌面壳只注入通用 `window.__CODE_SCADA_HOST__` 能力桥。
+- **极薄 Electron 桌面端（`packages/desktop`，<200 行）**：`pnpm desktop` 打开原生窗口，欢迎页提供系统文件夹选择器、项目类型（`Auto / TS / Python / Mixed`）、Scope 与最近项目，并复用同一套本地服务与 Web 大屏。顶栏胶囊可在不重启服务的情况下热切换工作区；每个标签可经预留的 `onOpenWindow` 钩子打开第二个原生 `BrowserWindow`。桌面壳只注入通用 `window.__CODE_SCADA_HOST__` 能力桥，`packages/web` 保持零 Electron 耦合。
 - **拟修改蓝图预演与落地对账（v0.7）**：把架构改动写成一**份数据**而不是代码——六类声明式原子操作（`addFiles` / `removeFiles` / `moveFiles` / `modifyFiles` / `addEdges` / `removeEdges`），其中 `moveFiles` 会自动重写上下游的全部入边与出边。Code SCADA 把方案套在**纯内存虚拟快照**上，在你动第一行代码之前就重跑完整的 `AlertEngine`：预演跨层红灯、新环与“将被消除的既有告警”，并对补丁做幻觉自检（“文件 `X` 不存在”直接列出来，不静默成功）。大屏用 ISA-101 虚线叠加：拟增青色、拟改/拟移靛蓝、拟删玫红；**而一条真正违规的拟增边仍是红色粗实线，压过任何 plan 样式**。右侧面板给出 **Plan vs. Reality** 落地进度条（已落地 / 待落码 / 计划外）、按规则的告警差异与 JSON 粘贴导入。方案落在用户级状态目录，目标仓库零写入。
 - **确定性 Mermaid（`.mmd`）导出与跨 AI 审阅（v0.7）**：四档粒度导出逐字节可复现的 Mermaid——`impact`（种子 = 异变 ∪ 告警 ∪ 拟修改，向外扩 1 跳，大仓省 Token 的默认档）、`L1`（层间拓扑）、`L2`（单层子目录 + 边界参考节点）、`all`（全量，按“拟修改 > 红灯 > 异变 > 路径序”软截断）。节点与子图 ID 一律自动生成（`n1…nk`、`sg1…sgm`），因此含 `end`、`[1]`、引号的路径永远炸不了语法；标签统一转义；红灯/拟增边带精确 `linkStyle` 索引。每次导出都带 `%%` 头注释（仓名/语言/基线 + 异变摘要 + 红灯清单），让审阅模型拿到的是架构上下文而不是一张裸图。顶栏 `MMD ▾` 提供实时预览、Token 估算、一键复制带 ```` ```mermaid ```` 围栏的文本与 `.mmd` 下载。
+- **多工作区并行标签与原生多窗口（v0.8）**：单服务最多同时托管 **8 个工作区标签**（`/api/tabs*`），每个标签各自独立保存 `activeProposalId` 与视图层级。全部数据端点与 WebSocket 流按标签隔离（`?tab=<id>`、`/ws?tab=<id>`；省略 `tab` 的 `/ws` 跟随当前焦点标签），`state` / `journal` 帧只推给绑定该标签的客户端，`tabs` 帧广播全体。同仓标签不会静默复用或淘汰，第 9 个标签返回明确 400；Electron 桌面壳在 `POST /api/tabs` 带 `openWindow: true` 时创建真正的第二个原生 `BrowserWindow`；标签名按父目录/worktree、分支与配置文件名去歧义（`buildTabLabel`）。
+- **会话隔离与零抢占显式投送（v0.8）**：MCP `open_workspace` 默认只打开本地会话——不写共享 `recent-workspaces.json`、不抢桌面焦点——并返回 `sessionId`、`workspaceId`、`attachedTo`、`desktopActiveUnchanged` 与 `delivery`。`propose_changes` / `clear_proposal` 默认 `target="session"`，只有显式指定 `tab:<id>`、`new_tab`、`new_window` 或 `standalone` 才投送。`POST /api/workspace/open` 支持 `target: current | new_tab`、`restoreLastProposal` 与按标签操作，多个 Agent 并行时不会互相抢人正在看的焦点标签。
+- **独立只读观察与 HTTP 深链（v0.8）**：`code-scada open --independent [--port 0|<n>] [--readonly]` 为本仓启动隔离服务；`--readonly` 让服务端除 GET/HEAD 外全部返回 `403`（查询串与请求头只能给可写服务加锁，永远无法解除服务端只读）。`code-scada propose --deliver none|new-tab|new-window|independent[:port]` 显式选择投送目标，`propose --json` 顶层自包含 `{ proposal, evaluation, progress, context, delivery }`。只读模式下前端同时以本地守卫 + 服务端守卫禁用全部写操作，标签栏提供一键复制当前只读 HTTP 深链 `/?tab=<id>&readonly=1&view=...&layer=...&proposal=...`。
+- **全局 Proposal Inbox 与重启恢复（v0.8）**：`GET /api/inbox` 跨 `workspace-meta` 与当前打开的标签汇总全部已保存方案（含从未进入 `recent` 的 Agent worktree），按工作区分组展示 active/saved 状态、已打开标签 id、ops 计数；仅对已打开 runtime 计算 progress（未打开工作区绝不冷扫磁盘）。收件箱抽屉支持关键字过滤与一键新标签/新窗口并排审阅，只读模式下可安全切到已打开标签。桌面端启动会持久化 `desktop-session.json`（退出清理绝不写盘），重启后自动恢复上次标签组与各标签的 `activeProposalId` 及 L1/L2/all 视图；`restoreLastProposal: true` 重开仓库也会恢复其上次激活方案与视图。
 
 ---
 
@@ -78,7 +82,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 
 ### 仓库全景双层嵌套图（`层 > 子目录 > 文件`）
 
-Code SCADA 自扫本仓库全部 4 个包、14 个架构层、115 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
+Code SCADA 自扫本仓库全部 4 个包、14 个架构层、152 个源码文件的全景拓扑图，外绕避障走线清晰、0 告警：
 
 <img src="./docs/assets/panorama-all.png" alt="Code SCADA 仓库全景架构图" width="100%" />
 
@@ -118,7 +122,7 @@ flowchart LR
     HB["HostBridge<br/>vscode:// URI"]
   end
 
-  subgraph Desktop["packages/desktop (<150 行 Electron 薄壳)"]
+  subgraph Desktop["packages/desktop (<200 行 Electron 薄壳)"]
     SHELL["WorkspaceManager + HostBridge<br/>原生选目录 / 编辑器跳转"]
   end
 
@@ -179,6 +183,11 @@ pnpm desktop -- --root /path/to/your-repo
 
 # 5) 或取一次只读快照（不占端口、不挂监听、不弹浏览器，退出码恒为 0）
 code-scada state --root . --json
+
+# 6) 或打开另一个 worktree 标签 / 独立只读观察服务（v0.8）
+code-scada open --root /path/to/other-worktree
+code-scada open --root /path/to/repo --independent --readonly
+code-scada propose --file plan.json --deliver new-tab   # new-tab | new-window | independent[:port]
 ```
 
 浏览器打开 **[http://127.0.0.1:6205](http://127.0.0.1:6205)**，修改并保存任意源码文件即可看到大屏与计数器实时刷新。
@@ -206,7 +215,9 @@ code-scada dev     [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-
 code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests] [--json]
 code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
 code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--no-activate] [--json]
+code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--deliver none|new-tab|new-window|independent[:port]] [--no-activate] [--json]
+code-scada open    [--root <dir>] [--proposal <id|file>] [--new-window] [--independent [--port 0|<n>] [--readonly]] [--no-open] [--json] [--lang ...] [--python-path <dir>]...
+                   [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--include-tests]
 code-scada export  [--format md|json|mmd] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
                    [--level L1|L2|all|impact] [--layer <name>] [--direction LR|TB] [--include-type-only] [--include-external] [--no-header] [--max-nodes <n>]
                    [--proposal active|none|<id>]
@@ -217,12 +228,13 @@ code-scada mcp     [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconf
 - **`state`**：一次性**只读**全量态快照：打印层态势、**全部存量告警（按规则分项 `counts.alertsByRule`）**、解析**诊断**与异变摘要后立即退出。不占端口、不挂 `fs.watch`、不弹浏览器。`--json` 的输出与 MCP `get_architecture_state` **同源**——存量红灯不会被误当成“本次异变”，`tsconfig` 别名没加载也绝不会伪装成干净仓库。无论告警多少，退出码**恒为 `0`**。
 - **`diff <base> [head]`**：纯内存对比两个 Git ref（省略 `head` 时与当前工作区对比），完全不碰工作区文件。
 - **`report`**：上报主观意图；自动探测匹配同仓库 `localRoot` 的运行中 `dev` 服务（触发大屏实时推送），未检测到则直接写用户级状态目录的 `journal.jsonl`。
-- **`propose --file <path|->`**：保存一份声明式方案并**立即预演**（JSON 从文件读，`-` 表示 stdin）。探测到同仓库运行中的 `dev` / 桌面端就热推大屏实时预览，否则本地落盘并求值。打印拟增/改/删数量、**预演新增红灯与新环**、补丁幻觉自检警告与落地进度。预演红灯再多也不改退出码（零门禁）。
+- **`propose --file <path|->`**：保存一份声明式方案并**立即预演**（JSON 从文件读，`-` 表示 stdin）。默认只本地落盘并预演、**不抢占桌面端**（会话零抢占默认）；显式 `--deliver new-tab | new-window | independent[:port]` 才投送到后台新标签 / 新原生窗口 / 独立只读观察服务，`--url <url>` 保持向后兼容。打印拟增/改/删数量、**预演新增红灯与新环**、补丁幻觉自检警告与落地进度；`--json` 顶层自包含 `{ proposal, evaluation, progress, context, delivery }`。预演红灯再多也不改退出码（零门禁）。
+- **`open [--root <dir>] [--proposal <id|file>]`**：把仓库（可带方案 id 或方案 JSON 文件）打开到匹配桌面端的后台新标签，不改变其当前焦点标签；`--new-window` 让 Electron 壳把新标签放到独立原生窗口。没有可达桌面端时退出码为 `2`。`--independent [--port 0|<n>] [--readonly]` 在本进程起独立观察服务（默认随机端口；`--readonly` 使所有非 GET/HEAD 请求返回 `403`），`--no-open` 不自动打开浏览器，`--json` 输出机器可读 `{ tabId, url, readonlyUrl, ... }`。
 - **`export`**：导出 Journal 历史记录、当刻异变（`--current`，可配 `--base <ref>`），或**确定性 Mermaid 图**（`--format mmd`）。Markdown/JSON 报告默认按 `(from, to)` 聚合为 `[value]` / `[type]` / `[value+type]` 并省去合法跨层噪声，传 `--verbose` 恢复跨层明细，头部附带采样边界与触及层分布。Mermaid 支持 `--level L1|L2|all|impact`（默认 `L1`）、`--layer <name>`（`L2` 必填）、`--direction LR|TB`、`--include-type-only`、`--include-external`、`--no-header`、`--max-nodes <n>`，以及 `--proposal active|none|<id>` 导出预演世界而非真实世界。
 - **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。省略 `--root` 时是**零扫描空态启动**，因此一个长驻 MCP 进程可同时服务多个项目与多个 git worktree——由 Agent 调用 `open_workspace` 切仓。
 - **大仓用法（`--scope` / `--tsconfig`）**：将 `--root` 指向项目根（保住 `tsconfig` 的 `paths`），再配合 `--scope <dir>`（可重复或逗号分隔）将采样限定到目标子树；如需指定特定配置文件可传 `--tsconfig <path>`（都不传时从 `--root` 向上查找并在 `.git` 处停止）。
 - **语言参数（`--lang` / `--python-path`）**：`--lang auto|ts|python|ts,python` 覆盖自动语言探测；`--python-path <dir>` 可重复或逗号分隔，用于追加相对 `--root` 的 Python 导入根，并参与 Git 快照缓存指纹隔离。
-- **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数 / `--root` / `--lang` 错误、`1` 内部异常。
+- **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数 / `--root` / `--lang` 错误或 `open` 找不到可达桌面端、`1` 内部异常。
 
 ---
 
@@ -329,28 +341,36 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 }
 ```
 
-> **一个实例，多个项目**：省略 `--root` 时 MCP 以**零扫描空态**启动，因此一个长驻进程可以同时服务多个项目、以及同一个仓库的多个 git worktree。Agent 通过 `open_workspace` 切仓；在切仓之前，其余工具都会返回清晰的 `isError` 明确提示这一点。若希望启动即打开某个目录，传 `--root <dir>`（或使用 `dev --mcp`），之后仍可随时切换。
+> **一个实例，多个项目——且零桌面抢占**：省略 `--root` 时 MCP 以**零扫描空态**启动，因此一个长驻进程可以同时服务多个项目、以及同一个仓库的多个 git worktree。Agent 通过 `open_workspace` 切仓；在切仓之前，其余工具都会返回清晰的 `isError` 明确提示这一点。默认 `open_workspace` 只作用于本地会话：**不写**共享 `recent-workspaces.json`（`recordRecent` 默认 `false`），也**不移动**桌面焦点；响应包含 `sessionId`、`workspaceId`、`attachedTo`、`desktopActiveUnchanged` 与 `delivery`。若希望启动即打开某个目录，传 `--root <dir>`（或使用 `dev --mcp`），之后仍可随时切换。
 
 提供六个标准工具：
 
 | 工具 | 作用 |
 |---|---|
-| `open_workspace` | 打开/切换工作区：`root`（必填）、`projectType?`、`scope?`、`configPath?`、`tsconfigPath?`、`pythonPaths?`、`includeTests?`。路径或配置非法时返回 `isError`，且**不破坏先前已打开的仓库**。 |
+| `open_workspace` | 打开/切换工作区：`root`（必填）、`projectType?`、`scope?`、`configPath?`、`tsconfigPath?`、`pythonPaths?`、`includeTests?`、`recordRecent?`（默认 `false`）、`actor?`、`display?: none\|new_tab\|new_window`（默认 `none`）。默认会话隔离；返回 `sessionId`、`workspaceId`、`attachedTo`、`desktopActiveUnchanged` 与 `delivery`。路径或配置非法时返回 `isError`，且**不破坏先前已打开的仓库**。 |
 | `get_architecture_state` | 先与磁盘刷新，再返回精简层态势、**全部存量告警及按规则分项计数（`counts.alertsByRule`）**、解析**诊断 `diagnostics`**（别名未加载 / Python 源码根失配）、当前 `StructuralDelta` 与方案摘要。 |
 | `report_change` | 将 `{ feature, measures, notes?, actor? }` 与当刻 `StructuralDelta` 绑定，追加进**用户级状态目录**的 `journal.jsonl`（对目标仓库零写入）。 |
 | `export_mermaid` | 返回确定性 `.mmd` 文本：`level`、`layer?`、`direction?`、`includeTypeOnly?`、`includeExternal?`、`includeHeader?`、`maxNodes?`、`proposal?`（`active` / `none` / 方案 id）。 |
-| `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`ops`、`mode?: replace\|merge`、`activate?`）；返回预演 `alertsRaised` / `alertsCleared` / `cyclesAdded`、补丁 `warnings` 与落地 `progress`。 |
-| `clear_proposal` | 退出预演；带 `{ id, delete: true }` 时连同方案文件一起删除。 |
+| `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`actor?`、`summary?`、`ops`、`mode?: replace\|merge`、`activate?`、`target?: session\|new_tab\|new_window\|standalone\|tab:<id>`，默认 `session` 即不抢占桌面）；返回预演 `alertsRaised` / `alertsCleared` / `cyclesAdded`、补丁 `warnings`、落地 `progress`、`activeProposalId`、`context` 与 `delivery`。显式指定 target 才投送。 |
+| `clear_proposal` | 退出预演；带 `{ id, delete: true }` 时连同方案文件一起删除。`target?` 默认 `session`（只清理本会话）；显式 `target="tab:<id>"` 才同步清理指定桌面标签。 |
 
 ---
 
 ## HTTP & WebSocket 接口
 
+全部数据端点都接受 `?tab=<id>` 指定某个工作区标签；省略时解析当前焦点标签，未知标签 id 返回 `404`。当服务端本身为只读实例，或请求带 `?readonly=1` / `x-scada-readonly: 1` 时，所有非 `GET`/`HEAD` 请求一律返回 `403 { "error": "只读观察模式禁止修改操作" }`（服务端只读无法被查询串或请求头解除）。
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot`、`editorScheme`，以及 `proposals` 摘要与 `activeProposal`（预演态 + 进度）；尚未选仓时返回 `{ "empty": true }` |
-| `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表（欢迎态 `active: null`） |
-| `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, pythonPaths?, includeTests? }`，返回 `{ active, recent, state }` |
+| `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表 + `{ activeTabId, tabs, readonly }`（欢迎态 `active: null`） |
+| `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, pythonPaths?, includeTests?, target?: current\|new_tab, activateTab?, recordRecent?, restoreLastProposal?, view?, proposal? }`，返回 `{ active, activeTabId, tab, tabs, recent, state }` |
+| `GET` | `/api/tabs` | `{ activeTabId, tabs, readonly }`；每个标签摘要含 `tabId`、去歧义 `label`、`root`、`branch`、`configSource`、`activeProposalId`、`active`、`configPath`、`scope` 与持久化视图 `view` |
+| `POST` | `/api/tabs` | 新建标签（同仓标签不复用、不淘汰；上限 8 个，第 9 个返回 400）：工作区 spec 字段 + `proposal?`、`view?`、`activateTab?`、`recordRecent?`、`restoreLastProposal?`、`openWindow?`；返回 `201 { tab, tabs, activeTabId, state, url, readonlyUrl, windowOpened }` |
+| `DELETE` | `/api/tabs/:tabId` | 关闭标签 → `200 { closed, activeTabId, tabs }`（未知标签 `404`） |
+| `POST` | `/api/tabs/:tabId/focus` | 聚焦标签 → `200 { activeTabId, tab, tabs }`（未知标签 `404`） |
+| `POST` | `/api/tabs/:tabId/view` | 持久化标签视图：`{ view: "L1"\|"L2"\|"all", layer: string\|null }`（L2 必须带 layer）→ `200 { tab, tabs }`；非法 `400`、未知标签 `404`、只读 `403` |
+| `GET` | `/api/inbox` | 全局 Proposal Inbox `{ items, workspaceCount }`，汇总 `workspace-meta` 与当前打开标签（含未进 `recent` 的 Agent worktree）；条目含工作区/spec 字段、`proposalId`、`title`、`actor`、`updatedAt`、ops `counts`、`status: active\|saved`、`openTabId` 与 runtime `progress`（未打开工作区为 `null`） |
 | `GET` | `/api/git/refs` | 分支 / tag / 最近 30 条 commit / 解析后的 GitHub HTTPS 地址（非 GitHub 为 `null`） |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
 | `GET` | `/api/journal` | 查询 `journal.jsonl` 中的历史意图与异变记录 |
@@ -358,15 +378,15 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 | `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | 导出 Markdown 或 JSON 报告（带附件下载头） |
 | `GET` | `/api/export?format=mmd&level=L1\|L2\|all\|impact&layer=<name>&proposal=active\|none\|<id>&meta=1` | 导出确定性 `.mmd`（`text/plain` + 附件头）；`meta=1` 返回 JSON 指标（`code`、节点/边/行数、`estimatedTokens`、`truncated`）供浮层实时预览 |
 | `GET` | `/api/proposals` | `{ activeId, proposals }` — 方案摘要（计数 + 是否激活） |
-| `POST` | `/api/proposals` | 创建/替换方案：`{ proposal, activate? }` → `201 { proposal, evaluation, progress }` |
-| `PATCH` | `/api/proposals/:id` | 增量合并 `ops` 与/或更新 `title`/`summary` → `200 { proposal, evaluation, progress }` |
+| `POST` | `/api/proposals` | 创建/替换方案：`{ proposal, activate? }` → `201 { proposal, evaluation, progress, context }` |
+| `PATCH` | `/api/proposals/:id` | 增量合并 `ops` 与/或更新 `title`/`summary` → `200 { proposal, evaluation, progress, context }` |
 | `POST` | `/api/proposals/:id/activate` | 激活预演 → `200 { activeId, evaluation, progress }` |
 | `POST` | `/api/proposals/deactivate` | 退出预演 → `200 { activeId: null }` |
 | `DELETE` | `/api/proposals/:id` | 删除方案 → `200 { deleted, activeId }` |
 | `GET` | `/api/proposals/:id/progress` | 落地对账进度（已落地 / 待落码 / 计划外） |
 | `POST` | `/api/baseline/reset` | 将当前基线重置为此刻工作区快照 |
-| `GET` | `/api/health` | 健康检查（`{ "ok": true }`） |
-| `WS` | `/ws` | 连接后推送全量初始态，文件变化或收到上报后实时推送更新 |
+| `GET` | `/api/health` | 健康检查（`{ ok, readonly, tabCount }`） |
+| `WS` | `/ws` 与 `/ws?tab=<id>` | 连接后先推 `tabs` 帧（`activeTabId`、`tabs`、`readonly`），再推查看标签的 `state` 或 `empty`，随后实时推送。省略 `tab` 的 `/ws` 跟随焦点标签；绑定标签的客户端只收到该标签的 `state`/`journal` 帧，`tabs` 帧广播全体。绑定标签被关闭时服务端保持绑定、只继续推 `tabs`，由前端回退到 `activeTabId` |
 
 ---
 
@@ -382,13 +402,16 @@ packages/
 │   └── src/ { bin.ts, index.ts, entry/, session/, drivers/, shared/ }
 ├── web/      # ISA-101 大屏（React + Cytoscape + ELK Worker，经 HostBridge 解耦）
 │   └── src/ { main.tsx, index.ts, ui/, session/, graph/, drivers/ }
-└── desktop/  # <150 行 Electron 薄壳（仅 WorkspaceManager + HostBridge）
+└── desktop/  # <200 行 Electron 薄壳（WorkspaceManager + 原生多窗口 + HostBridge）
     └── src/ { main.ts, preload.cjs, desktop-helpers.ts }
 ```
 
 运行态产物默认存放在用户级缓存目录（Windows `%LOCALAPPDATA%/code-scada/<仓库名>-<hash>/`、macOS/Linux `~/.cache/code-scada/<仓库名>-<hash>/`，支持 `CODE_SCADA_STATE_DIR` 覆盖），**不在目标仓库生成 `.scada/`，无需改动 `.gitignore`**：
 - `cache/<sha>.json` — 历史 commit 快照缓存（校验 `schemaVersion` 与采样口径指纹）。
 - `journal.jsonl` — 追加式意图与异变记录。
+- `<workspace-id>/workspace-meta.json` — 工作区元数据索引（`lastActiveProposalId`、`lastView`、配置/采样字段），供全局收件箱与重启恢复使用；只写入状态目录。
+- `desktop-session.json` — 桌面端标签组快照（`activeIndex` 与各标签 spec / `activeProposalId` / `view`），仅桌面宿主写盘，退出清理绝不清空。
+- `active-servers.json` — 运行中服务注册表（desktop / dev / standalone、readonly 标记与持有的标签），用于同仓发现与投送。
 - 当前工作区快照**永远从磁盘实时重算**，绝不读缓存冒充当前状态。
 
 ---
@@ -396,8 +419,9 @@ packages/
 ## 路线图与边界
 
 ### 当前进展与规划
-- **v0.7（当前）**：**拟修改蓝图预演与落地对账** —— 六类声明式原子操作、纯内存虚拟快照 + 完整 `AlertEngine` 重跑（跨层违规 / 新环 / 被消除告警）、补丁幻觉自检、ISA-101 虚线 plan 叠加（红灯实线压过任何 plan 样式）、Plan vs. Reality 落地进度、JSON 粘贴导入，以及 CLI / HTTP / MCP 三通道（`propose`、`/api/proposals*`、`propose_changes` / `clear_proposal`）。**确定性 Mermaid 导出** —— 四档粒度（`impact` / `L1` / `L2` / `all`）、逐字节可复现、自动 ID 与转义标签、`%%` 架构与告警头、精确 `linkStyle`，以及顶栏 `MMD ▾` 实时预览 + Token 估算 + 一键复制带围栏文本。另加 **`code-scada state`**（一次性只读快照，含 `alertsByRule` + `diagnostics`）与 **MCP 动态切仓**（`open_workspace`、零扫描空态启动、`pythonPaths` 感知的重开）。
-- **v0.6（已完成）**：TypeScript AST + Python 3.12 静态 AST（按需加载 Tree-sitter WASM）；`--lang` / `--python-path`；`pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` 源码根发现；`TYPE_CHECKING` 与延迟导入语义；Python 感知的 Git 历史对比与缓存指纹隔离；<150 行 Electron 桌面端（欢迎选仓、最近项目、顶栏工作区热切换）。
+- **v0.8（当前）**：**多工作区并行标签与原生多窗口** —— 单服务最多 8 个独立预演标签（`/api/tabs*`、全部端点 `?tab=`、`/ws?tab=` 按标签隔离），worktree/分支/配置去歧义标签名，`openWindow:true` 触发真正的第二个原生 `BrowserWindow`；MCP `open_workspace` 默认会话隔离（`recordRecent:false`）并返回 `sessionId / workspaceId / attachedTo / desktopActiveUnchanged / delivery`，`propose_changes` / `clear_proposal` 默认 `target="session"`，显式 `tab:<id>` / `new_tab` / `new_window` / `standalone` 才投送。**独立只读观察与 HTTP 深链** —— `code-scada open --independent [--port 0|<n>] [--readonly]`、`propose --deliver none|new-tab|new-window|independent[:port]`、`propose --json` 自包含 `context`、硬性只读 `403` 守卫，以及一键复制 `/?tab=...&readonly=1&view=...&layer=...&proposal=...`。**全局 Proposal Inbox 与重启恢复** —— `GET /api/inbox` 跨工作区/Agent worktree 汇总方案并标注 active/saved、openTabId 与 progress，支持一键新标签/新窗口并排审阅；桌面端持久化标签组并在重启后恢复各标签 `activeProposalId` 与 L1/L2/all 视图。
+- **v0.7（已完成）**：**拟修改蓝图预演与落地对账** —— 六类声明式原子操作、纯内存虚拟快照 + 完整 `AlertEngine` 重跑（跨层违规 / 新环 / 被消除告警）、补丁幻觉自检、ISA-101 虚线 plan 叠加（红灯实线压过任何 plan 样式）、Plan vs. Reality 落地进度、JSON 粘贴导入，以及 CLI / HTTP / MCP 三通道（`propose`、`/api/proposals*`、`propose_changes` / `clear_proposal`）。**确定性 Mermaid 导出** —— 四档粒度（`impact` / `L1` / `L2` / `all`）、逐字节可复现、自动 ID 与转义标签、`%%` 架构与告警头、精确 `linkStyle`，以及顶栏 `MMD ▾` 实时预览 + Token 估算 + 一键复制带围栏文本。另加 **`code-scada state`**（一次性只读快照，含 `alertsByRule` + `diagnostics`）与 **MCP 动态切仓**（`open_workspace`、零扫描空态启动、`pythonPaths` 感知的重开）。
+- **v0.6（已完成）**：TypeScript AST + Python 3.12 静态 AST（按需加载 Tree-sitter WASM）；`--lang` / `--python-path`；`pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` 源码根发现；`TYPE_CHECKING` 与延迟导入语义；Python 感知的 Git 历史对比与缓存指纹隔离；极薄 Electron 桌面端（欢迎选仓、最近项目、顶栏工作区热切换）。
 - **M1（已完成）**：ISA-101 L1/L2/L3/全景界面、ELK 走线、子树 scope、tsconfig 重基/别名诊断、聚合边报告、按层大文件阈值、`fs.watch` + WebSocket 遥测、零工作区写入缓存、纯内存 Git 历史对比、HTTP/CLI/MCP 遥测与 MD/JSON 导出。
 - **M2（规划中）**：按需挂载 `TypeChecker` 抽取函数/类级 `calls` / `inherits` / `implements`；`git cat-file --batch` 优化万级文件历史读取。
 
@@ -414,7 +438,7 @@ packages/
 pnpm install
 pnpm build       # 构建 core / web (Vite + 清理校验) / cli / desktop，并拷贝静态资源进 cli/dist/web
 pnpm typecheck   # 对四个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（44 文件 / 501 用例通过）
+pnpm test        # 运行 Vitest 全量单测（50 文件 / 542 用例通过）
 pnpm desktop     # 启动 Electron 桌面端
 pnpm desktop:dev # 先构建全部包，再启动桌面端
 ```

@@ -7,6 +7,7 @@
 
 import { useCallback, useState } from 'react';
 
+import { appendTabParam } from '../drivers/api-url';
 import type { ApiAlert, ApiCommit, ApiDelta, ApiState } from '../drivers/api-types';
 import type { MutableStateRef } from './useScadaSession';
 
@@ -49,12 +50,15 @@ interface DiffBody {
 export function useVersionCompare(input: {
   readonly state: ApiState | null;
   readonly stateRef: MutableStateRef;
+  /** 正在查看的标签（`?tab=`）；缺省为服务端焦点标签。 */
+  readonly tabId?: string | null;
   /** 进入对比后需要清掉选中（伪 state 里没有原选中节点）。 */
   readonly onEnter: () => void;
 }): VersionCompare {
   const [compare, setCompare] = useState<CompareState | null>(null);
   const [busy, setBusy] = useState(false);
   const [diffSummary, setDiffSummary] = useState<DiffSummary | null>(null);
+  const tabId = input.tabId ?? null;
 
   const clear = useCallback(() => {
     setCompare(null);
@@ -66,7 +70,10 @@ export function useVersionCompare(input: {
       setBusy(true);
       try {
         const response = await fetch(
-          `/api/diff?base=${encodeURIComponent(commit.sha)}&includeGraph=1`,
+          appendTabParam(
+            `/api/diff?base=${encodeURIComponent(commit.sha)}&includeGraph=1`,
+            tabId,
+          ),
         );
         const body = (await response.json()) as DiffBody;
 
@@ -108,19 +115,25 @@ export function useVersionCompare(input: {
         setBusy(false);
       }
     },
-    [input],
+    [input, tabId],
   );
 
   const exportReport = useCallback(
     (format: 'md' | 'json'): void => {
       // 对比模式下必须把选中的 base 带上，否则导出的是"相对默认基线"而不是"屏幕上这次对比"。
       if (compare !== null) {
-        window.location.href = `/api/export?format=${format}&scope=current&base=${encodeURIComponent(compare.sha)}`;
+        window.location.href = appendTabParam(
+          `/api/export?format=${format}&scope=current&base=${encodeURIComponent(compare.sha)}`,
+          tabId,
+        );
         return;
       }
-      window.location.href = `/api/export?format=${format}&scope=journal`;
+      window.location.href = appendTabParam(
+        `/api/export?format=${format}&scope=journal`,
+        tabId,
+      );
     },
-    [compare],
+    [compare, tabId],
   );
 
   return {

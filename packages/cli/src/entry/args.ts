@@ -27,6 +27,9 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   'no-open',
   'current',
   'verbose',
+  'independent',
+  'readonly',
+  'new-window',
 ]);
 
 /** 可重复的取值开关：`--scope a --scope b` 等价于 `--scope a,b`。 */
@@ -119,6 +122,17 @@ export function listFlag(flags: ParsedArgs['flags'], name: string): readonly str
 export function parsePort(flags: ParsedArgs['flags']): number {
   const raw = stringFlag(flags, 'port');
   if (raw === null) return DEFAULT_PORT;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`--port 非法: ${raw}`);
+  }
+  return port;
+}
+
+/** 可选端口：未传 `--port` 返回 null（调用方自行决定默认值，如独立观察的 `0` 随机端口）。 */
+export function parseOptionalPort(flags: ParsedArgs['flags']): number | null {
+  const raw = stringFlag(flags, 'port');
+  if (raw === null) return null;
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`--port 非法: ${raw}`);

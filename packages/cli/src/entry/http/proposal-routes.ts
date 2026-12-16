@@ -14,8 +14,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { ProposalError } from '@code-scada/core';
 import type { ActiveProposalState } from '../../session/proposal-session.js';
+import { buildProposeContext } from '../../session/state-summary.js';
 import type { WorkspaceManager } from '../../session/workspace-manager.js';
 import { readJsonOrError, sendJson } from './respond.js';
+import { resolveTabRuntime } from './tab-routes.js';
 
 const PREFIX = '/api/proposals';
 
@@ -60,7 +62,9 @@ export async function handleProposalRequest(
   const path = url.pathname;
   if (path !== PREFIX && !path.startsWith(`${PREFIX}/`)) return false;
 
-  const runtime = context.manager.current;
+  const resolved = resolveTabRuntime(context.manager, url, response);
+  if (!resolved.ok) return true;
+  const runtime = resolved.runtime;
   if (runtime === null) {
     sendJson(response, 400, { error: '尚未打开工作区' });
     return true;
@@ -87,7 +91,7 @@ export async function handleProposalRequest(
       const { raw, activate } = unwrapProposal(read.body);
       try {
         const created = session.upsert(raw, { activate });
-        sendJson(response, 201, view(created));
+        sendJson(response, 201, { ...view(created), context: buildProposeContext(runtime.state) });
       } catch (error) {
         fail(response, error);
       }
@@ -145,7 +149,8 @@ export async function handleProposalRequest(
       }
       const activate = isRecord(read.body) ? read.body['activate'] === true : false;
       try {
-        sendJson(response, 200, view(session.patch(id, read.body, { activate })));
+        const patched = session.patch(id, read.body, { activate });
+        sendJson(response, 200, { ...view(patched), context: buildProposeContext(runtime.state) });
       } catch (error) {
         fail(response, error);
       }

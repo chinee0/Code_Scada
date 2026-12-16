@@ -13,6 +13,8 @@ import type { ApiActiveProposal } from '../drivers/proposal-types';
 interface ProposalBannerProps {
   readonly active: ApiActiveProposal;
   readonly busy: boolean;
+  /** 只读观察：隐藏"退出预览"（写操作）。 */
+  readonly readonly?: boolean;
   readonly onCopy: () => Promise<boolean>;
   readonly onExit: () => void;
 }
@@ -32,7 +34,7 @@ function countsOf(active: ApiActiveProposal): {
   };
 }
 
-export function ProposalBanner({ active, busy, onCopy, onExit }: ProposalBannerProps) {
+export function ProposalBanner({ active, busy, readonly, onCopy, onExit }: ProposalBannerProps) {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
@@ -62,9 +64,15 @@ export function ProposalBanner({ active, busy, onCopy, onExit }: ProposalBannerP
       <button type="button" onClick={() => void copy()} disabled={busy}>
         {copied ? '✓ 已复制' : '复制影响子图 MMD'}
       </button>
-      <button type="button" onClick={onExit}>
-        退出预览
-      </button>
+      {readonly === true ? (
+        <span className="pb-readonly" title="只读观察模式禁止退出预览">
+          只读
+        </span>
+      ) : (
+        <button type="button" onClick={onExit}>
+          退出预览
+        </button>
+      )}
     </div>
   );
 }

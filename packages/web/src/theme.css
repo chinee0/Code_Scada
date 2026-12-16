@@ -1480,3 +1480,484 @@ button.danger:hover {
   color: var(--red);
   border-color: #55252a;
 }
+
+/* ---- v0.8-B：多标签栏与只读观察 ---- */
+.tabbar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.tab-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 280px;
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--panel);
+  color: var(--text-dim);
+}
+
+.tab-chip.active {
+  background: #162231;
+  color: var(--text);
+  border-color: #2b3d52;
+}
+
+.tab-chip.focused .tab-label::before {
+  content: '●';
+  color: var(--ok);
+  font-size: 8px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.tab-proposal {
+  color: var(--changed);
+  font-size: 10px;
+}
+
+.tab-close {
+  padding: 4px 7px;
+  background: transparent;
+  border: none;
+  color: var(--text-mute);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.tab-close:hover {
+  color: var(--red);
+}
+
+.readonly-banner {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 12px;
+  background: #2a2312;
+  border-bottom: 1px solid #5a4a1c;
+  color: #f5d58a;
+  font-size: 12px;
+}
+
+.readonly-pill {
+  padding: 1px 7px;
+  border: 1px solid #5a4a1c;
+  border-radius: 999px;
+  color: #f5d58a;
+  background: #2a2312;
+  font-size: 11px;
+  margin-left: 6px;
+}
+
+.statusbar.readonly .repo-pill {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pb-readonly {
+  padding: 2px 8px;
+  border: 1px solid #5a4a1c;
+  border-radius: 999px;
+  color: #f5d58a;
+  font-size: 11px;
+}
+
+/* ---- v0.8-C：收件箱抽屉 / 切仓三按钮 / 只读链接 / 视图恢复 ---- */
+.tabbar-spacer {
+  flex: 1;
+}
+
+.tab-copy-link {
+  align-self: center;
+  margin-left: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab-copy-link:hover {
+  color: var(--text);
+  border-color: #2b3d52;
+}
+
+.ws-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ws-actions .ws-primary {
+  flex: 1;
+  width: auto;
+  min-width: 96px;
+  padding: 8px 12px;
+}
+
+.ws-secondary {
+  flex: 1;
+  min-width: 88px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.ws-secondary:hover:not(:disabled) {
+  border-color: #2b3d52;
+  background: #142030;
+}
+
+.ws-secondary:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.ws-form.compact .ws-actions .ws-primary,
+.ws-form.compact .ws-secondary {
+  flex: 1 1 30%;
+  min-width: 0;
+  padding: 5px 6px;
+  font-size: 11px;
+}
+
+.ws-recent-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 4px;
+  background: transparent;
+  border-radius: 4px;
+}
+
+.ws-recent-row:hover {
+  background: #0d141c;
+}
+
+.ws-recent-main {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.ws-recent-main:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.ws-recent-name {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.ws-recent-config {
+  overflow: hidden;
+  font-size: 10px;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-recent-path {
+  overflow: hidden;
+  font-size: 10px;
+  color: var(--text-mute);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-recent-tags {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.ws-scope-badge {
+  padding: 0 4px;
+  font-size: 9px;
+  color: var(--text-dim);
+  background: #101a25;
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+}
+
+.ws-recent-actions {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.ws-mini {
+  padding: 3px 6px;
+  font-size: 10px;
+  color: var(--text-dim);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ws-mini:hover:not(:disabled) {
+  color: var(--text);
+  border-color: #2b3d52;
+}
+
+.ws-mini:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.inbox-drawer {
+  position: fixed;
+  top: 46px;
+  right: 12px;
+  bottom: 12px;
+  width: min(720px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  z-index: 60;
+}
+
+.inbox-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.inbox-head strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.inbox-count {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.inbox-head button {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: #162231;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.inbox-head button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.inbox-filter {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.inbox-filter .ws-input {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.inbox-readonly {
+  font-size: 11px;
+  color: #f5d58a;
+  white-space: nowrap;
+}
+
+.inbox-error {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: #f2a7ad;
+  background: #1a0f12;
+  border: 1px solid #7f2d34;
+  border-radius: 4px;
+}
+
+.inbox-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: auto;
+}
+
+.inbox-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.inbox-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.inbox-group-head b {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.inbox-group-head .mono {
+  font-size: 10px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.inbox-item {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.inbox-item:last-child {
+  border-bottom: none;
+}
+
+.inbox-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.inbox-item-title {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.inbox-status {
+  padding: 1px 6px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border-radius: 999px;
+}
+
+.inbox-status.active {
+  color: #7dd3fc;
+  background: #0c2a35;
+  border: 1px solid #155e75;
+}
+
+.inbox-status.saved {
+  color: var(--text-mute);
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+
+.inbox-ops {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.inbox-item-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.inbox-item-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.inbox-item-actions button {
+  padding: 3px 8px;
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.inbox-item-actions button:hover {
+  color: var(--text);
+  border-color: #2b3d52;
+}
+
+.inbox-trigger.active {
+  color: #7dd3fc;
+  border-color: var(--changed);
+}
+

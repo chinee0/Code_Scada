@@ -2,7 +2,7 @@
  * 顶层布局装配：把"数据（session）"和"看哪里（navigation）"拼成界面。
  *
  * 这里**不写 fetch、不写 WebSocket**，也不直接算图——图从 `graph/` 的构建函数来。
- * 目标是让本文件只读起来像一张装配图。
+ * 横幅组与底部抽屉分别拆在 ShellBanners / DrawerDock，收件箱在 InboxDrawer。
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react';
@@ -13,27 +13,34 @@ import { buildAllFilesGraph } from '../graph/build-all';
 import { buildLayerGraph } from '../graph/build-l1';
 import { buildFileGraph } from '../graph/build-l2';
 import { EMPTY_GRAPH } from '../graph/model';
+import { buildReadonlyDeepLink } from '../session/tab-selection';
+import { useInbox } from '../session/useInbox';
 import { useMermaidPanel } from '../session/useMermaidExport';
-import { useProposals } from '../session/useProposals';
 import { useNavigation } from '../session/useNavigation';
+import { useProposals } from '../session/useProposals';
 import { useScadaSession } from '../session/useScadaSession';
-import type { WorkspaceOpenInput } from '../session/useScadaSession';
+import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
+import { useTabViewState, tabViewOf } from '../session/useTabViewState';
 import { useVersionCompare } from '../session/useVersionCompare';
 import { Canvas } from './Canvas';
-import { DetailPanel } from './DetailPanel';
-import { JournalDrawer, VersionAxis } from './Drawers';
-import { ProposalBanner } from './ProposalBanner';
-import { PanelTabs, ProposalPanel } from './ProposalPanel';
+import { CanvasOverlay } from './CanvasOverlay';
+import { DrawerDock } from './DrawerDock';
+import { InboxDrawer } from './InboxDrawer';
+import { RightColumn } from './RightColumn';
+import { ShellBanners } from './ShellBanners';
 import { StatusBar } from './StatusBar';
+import { TabBar } from './TabBar';
 import { WorkspaceWelcome } from './WorkspaceSwitcher';
 
 export function App() {
   const session = useScadaSession();
   const nav = useNavigation();
+  const [tabError, setTabError] = useState<string | null>(null);
 
   const compareHook = useVersionCompare({
     state: session.state,
     stateRef: session.stateRef,
+    tabId: session.viewTabId,
     onEnter: () => nav.setSelectedId(null),
   });
 
@@ -41,12 +48,64 @@ export function App() {
   const [panelTab, setPanelTab] = useState<'detail' | 'proposal'>('detail');
   const proposals = useProposals({
     state: session.state,
+    tabId: session.viewTabId,
+    readonly: session.readonly,
     onEnter: () => {
       compareHook.clear();
       setPanelTab('proposal');
     },
   });
 
+  const handleSelectTab = (tabId: string): void => {
+    setTabError(null);
+    void session.focusTab(tabId);
+  };
+  const handleCloseTab = (tabId: string): void => {
+    setTabError(null);
+    void session.closeTab(tabId).then((result) => {
+      if (!result.ok) setTabError(result.error ?? '关闭标签失败');
+    });
+  };
+  const handleOpenWorkspace = async (
+    input: WorkspaceOpenInput,
+    mode: WorkspaceOpenMode = 'new_tab',
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const result = await session.openWorkspace(input, mode);
+    if (result.ok && mode !== 'new_window') {
+      compareHook.clear();
+      nav.resetToL1();
+    }
+    return result;
+  };
+  const inbox = useInbox({
+    onOpenItem: (item, mode) =>
+      handleOpenWorkspace(
+        {
+          root: item.root,
+          projectType: item.projectType,
+          scope: item.scope,
+          configPath: item.configPath,
+          tsconfigPath: item.tsconfigPath,
+          includeTests: item.includeTests,
+          pythonPaths: item.pythonPaths,
+          proposal: item.proposalId,
+          restoreLastProposal: true,
+        },
+        mode,
+      ),
+    onFocusTab: handleSelectTab,
+  });
+  useTabViewState({
+    ready: session.ready,
+    viewTabId: session.viewTabId,
+    activeTabId: session.activeTabId,
+    tabs: session.tabs,
+    state: session.state,
+    readonly: session.readonly,
+    nav,
+    activeProposalId: proposals.activeId,
+    activateProposal: proposals.activate,
+  });
   // 画布范围键：对比模式固定全景；否则按导航态算。层名不进依赖（见 useNavigation 注释）。
   const isComparing = compareHook.compare !== null;
   const viewScope =
@@ -59,16 +118,13 @@ export function App() {
   const shown: ApiState | null = isComparing ? compareHook.effectiveState : proposals.effectiveState;
   const shownRef = useRef<ApiState | null>(null);
   shownRef.current = shown;
-
   const graph = useMemo(() => {
     if (shown === null) return EMPTY_GRAPH;
     const options = { onlyChanged: nav.onlyChanged, includeTypeOnly: nav.showTypeOnly };
-    // 版本对比固定全景，才能看到"那一版的结构长什么样 + 这次变了什么"
     if (viewScope === 'all') return buildAllFilesGraph(shown, options);
     if (viewScope === 'L1') return buildLayerGraph(shown, options);
     return buildFileGraph(shown, viewScope.slice('layer:'.length), options);
   }, [shown, viewScope, nav.onlyChanged, nav.showTypeOnly]);
-
   const goL1 = useCallback(() => {
     compareHook.clear();
     nav.resetToL1();
@@ -88,17 +144,6 @@ export function App() {
     [session.state?.localRoot, session.state?.editorScheme],
   );
 
-  const handleOpenWorkspace = async (
-    input: WorkspaceOpenInput,
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const result = await session.openWorkspace(input);
-    if (result.ok) {
-      compareHook.clear();
-      nav.resetToL1();
-    }
-    return result;
-  };
-
   /* ---- 顶栏「MMD ▾」浮层：open/query/请求全在 session 钩子里，这里只装配 ---- */
   const canvasLayer = nav.level.kind === 'L1' ? null : nav.level.layer;
   const mmdPanel = useMermaidPanel({
@@ -106,7 +151,7 @@ export function App() {
     canvasLayer,
     showTypeOnly: nav.showTypeOnly,
     hasProposal: proposals.active !== null,
-    // 方案切换或落码推进时指纹变化 → 浮层预览自动重拉，不需要手点刷新。
+    tabId: session.viewTabId,
     revision: `${proposals.activeId ?? ''}:${proposals.active?.progress.landed ?? 0}`,
   });
 
@@ -125,6 +170,13 @@ export function App() {
           <div className="empty">
             {`连接失败：${session.error}（请确认 code-scada dev 正在运行）`}
           </div>
+        </div>
+      );
+    }
+    if (session.readonly) {
+      return (
+        <div className="app">
+          <div className="empty">只读观察模式：当前没有可显示的标签（请用带 ?tab=&lt;id&gt; 的链接打开）</div>
         </div>
       );
     }
@@ -147,25 +199,62 @@ export function App() {
           ? `L2 · ${nav.level.layer}`
           : 'L3 · 文件详情';
 
-  // 闭包里读不到 JSX 里的类型收窄，先取出来。
-  const currentLayer = nav.level.kind === 'L1' ? null : nav.level.layer;
-  const currentPath = nav.level.kind === 'L3' ? nav.level.path : null;
-
+  const emptyGraph = graph.nodes.length === 0;
   const internalEdgeCount =
     shown === null
       ? 0
       : shown.snapshot.edges.filter(
           (edge) => edge.targetKind === 'internal' && edge.confidence === 'certain',
         ).length;
+  const noDepsHint = !emptyGraph && graph.level !== 'L1' && internalEdgeCount === 0;
+
+  const viewedTabId = session.viewTabId ?? session.activeTabId;
+  const viewedTab = session.tabs.find((tab) => tab.tabId === viewedTabId) ?? null;
+  const viewState = tabViewOf(nav.view, nav.level);
+  const readonlyLink =
+    viewedTabId === null
+      ? null
+      : buildReadonlyDeepLink({
+          origin: window.location.origin,
+          pathname: window.location.pathname || '/',
+          tabId: viewedTabId,
+          view: viewState.view,
+          layer: viewState.layer,
+          proposalId: proposals.activeId ?? viewedTab?.activeProposalId ?? null,
+        });
 
   return (
-    <div className="app">
+    <div className={`app${session.readonly ? ' readonly-mode' : ''}`}>
+      <TabBar
+        tabs={session.tabs}
+        activeTabId={session.activeTabId}
+        viewTabId={session.viewTabId}
+        readonly={session.readonly}
+        readonlyLink={readonlyLink}
+        onSelect={handleSelectTab}
+        onClose={handleCloseTab}
+      />
+
+      <ShellBanners
+        readonly={session.readonly}
+        tabError={tabError}
+        onDismissTabError={() => setTabError(null)}
+        activeProposal={proposals.active}
+        proposalBusy={proposals.busy}
+        onCopyProposal={proposals.copyImpactMermaid}
+        onExitProposal={proposals.deactivate}
+        compare={compareHook.compare}
+        onExitCompare={goL1}
+      />
+
       <StatusBar
         state={session.state}
         workspace={session.workspace}
         bridge={bridge}
         onOpenWorkspace={handleOpenWorkspace}
         connected={session.connected}
+        readonly={session.readonly}
+        inbox={{ open: inbox.open, toggle: inbox.toggle }}
         level={nav.level}
         onlyChanged={nav.onlyChanged}
         view={nav.view}
@@ -188,27 +277,6 @@ export function App() {
         }}
       />
 
-      {proposals.active === null ? null : (
-        <ProposalBanner
-          active={proposals.active}
-          busy={proposals.busy}
-          onCopy={proposals.copyImpactMermaid}
-          onExit={proposals.deactivate}
-        />
-      )}
-
-      {compareHook.compare === null ? null : (
-        <div className="compare-banner">
-          <strong>版本对比模式</strong>
-          <span className="mono">{compareHook.compare.ref} → workspace</span>
-          <span className="mono dim">{compareHook.compare.summary}</span>
-          <span className="spacer" />
-          <button type="button" onClick={goL1}>
-            返回实时监听
-          </button>
-        </div>
-      )}
-
       <div className="main">
         <div className="canvas-wrap">
           <Canvas
@@ -218,115 +286,43 @@ export function App() {
             onSelectNode={(id) => nav.selectNode(shownRef.current, isComparing, id)}
             onBackground={() => nav.setSelectedId(null)}
           />
-          <div className="breadcrumb">
-            <button type="button" onClick={goL1}>
-              实时 L1
-            </button>
-            {compareHook.compare === null ? null : (
-              <>
-                <span className="seg">›</span>
-                <span className="seg">对比 {compareHook.compare.ref}</span>
-              </>
-            )}
-            {compareHook.compare !== null || nav.view === 'all' ? (
-              <>
-                <span className="seg">›</span>
-                <span className="seg">全景文件</span>
-              </>
-            ) : null}
-            {!isComparing && nav.view === 'layered' && currentLayer !== null ? (
-              <>
-                <span className="seg">›</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    nav.setLevel({ kind: 'L2', layer: currentLayer });
-                    nav.setSelectedId(null);
-                  }}
-                >
-                  {currentLayer}
-                </button>
-              </>
-            ) : null}
-            {!isComparing && nav.view === 'layered' && currentPath !== null ? (
-              <>
-                <span className="seg">›</span>
-                <span className="seg">{currentPath.slice(currentPath.lastIndexOf('/') + 1)}</span>
-              </>
-            ) : null}
-          </div>
-          {graph.nodes.length === 0 ? (
-            <div className="canvas-hint">
-              {nav.onlyChanged ? '没有变化，也没有告警 —— 这就是稳态。' : '没有可显示的结构。'}
-            </div>
-          ) : graph.level !== 'L1' && internalEdgeCount === 0 ? (
-            <div className="canvas-hint">未发现文件间 ES import 依赖，仅检测到外部包或未解析引用。</div>
-          ) : null}
+          <CanvasOverlay
+            nav={nav}
+            compare={compareHook.compare}
+            isComparing={isComparing}
+            goL1={goL1}
+            emptyGraph={emptyGraph}
+            noDepsHint={noDepsHint}
+            onlyChanged={nav.onlyChanged}
+          />
         </div>
 
-        <div className="right-col">
-          <PanelTabs tab={panelTab} proposalCount={proposals.proposals.length} onChange={setPanelTab} />
-
-          {panelTab === 'proposal' ? (
-            <ProposalPanel
-              proposals={proposals.proposals}
-              active={proposals.active}
-              busy={proposals.busy}
-              error={proposals.error}
-              onActivate={(id) => void proposals.activate(id)}
-              onDeactivate={() => void proposals.deactivate()}
-              onRemove={(id) => void proposals.remove(id)}
-              onImport={proposals.importJson}
-              onCopy={proposals.copyImpactMermaid}
-            />
-          ) : (
-            <DetailPanel
-              state={shown ?? session.state}
-              level={nav.level}
-              title={detailTitle}
-              bridge={bridge}
-              onOpenFile={nav.openFile}
-            />
-          )}
-        </div>
+        <RightColumn
+          panelTab={panelTab}
+          setPanelTab={setPanelTab}
+          proposals={proposals}
+          readonly={session.readonly}
+          viewTabId={session.viewTabId}
+          shown={shown}
+          state={session.state}
+          level={nav.level}
+          detailTitle={detailTitle}
+          bridge={bridge}
+          onOpenFile={nav.openFile}
+        />
       </div>
 
-      {nav.drawerTab === null ? (
-        <div className="drawer" style={{ maxHeight: 0, borderTop: '1px solid var(--border)' }} />
-      ) : (
-        <div className="drawer">
-          <div className="drawer-tabs">
-            <button
-              type="button"
-              className={nav.drawerTab === 'journal' ? 'active' : ''}
-              onClick={() => nav.setDrawerTab('journal')}
-            >
-              意图流 {session.journal.length}
-            </button>
-            <button
-              type="button"
-              className={nav.drawerTab === 'version' ? 'active' : ''}
-              onClick={() => nav.setDrawerTab('version')}
-            >
-              版本轴
-            </button>
-            <span className="spacer" />
-            <button type="button" onClick={() => nav.setDrawerTab(null)}>
-              收起
-            </button>
-          </div>
-          {nav.drawerTab === 'journal' ? (
-            <JournalDrawer entries={session.journal} />
-          ) : (
-            <VersionAxis
-              refs={session.refs}
-              busy={compareHook.busy}
-              diffSummary={compareHook.diffSummary}
-              onPick={compareHook.pickCommit}
-            />
-          )}
-        </div>
-      )}
+      <DrawerDock
+        drawerTab={nav.drawerTab}
+        journal={session.journal}
+        refs={session.refs}
+        busy={compareHook.busy}
+        diffSummary={compareHook.diffSummary}
+        onSetDrawerTab={nav.setDrawerTab}
+        onPick={compareHook.pickCommit}
+      />
+
+      <InboxDrawer inbox={inbox} readonly={session.readonly} />
     </div>
   );
 }

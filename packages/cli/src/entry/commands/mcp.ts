@@ -44,6 +44,7 @@ export async function runMcp(options: McpCommandOptions): Promise<number> {
   const manager = WorkspaceManager.create({
     logger: options.logger,
     initialRuntime: runtime,
+    recordRecent: false,
   });
 
   options.logger.info(
