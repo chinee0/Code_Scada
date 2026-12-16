@@ -19,7 +19,7 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  const server = await startServer({ manager, port: 0, host: '127.0.0.1', logger });
+  const server = await startServer({ manager, port: 0, host: '127.0.0.1', logger, register: 'desktop' });
   let closing = false;
   const shutdown = async (): Promise<void> => {
     if (closing) return;

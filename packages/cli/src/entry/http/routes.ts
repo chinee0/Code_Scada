@@ -42,6 +42,8 @@ export interface RouteContext {
   readonly manager: WorkspaceManager;
   readonly logger: Logger;
   readonly host: string;
+  /** 向所有 WS 客户端广播一帧（`/api/journal` 写入后推 `journal` 帧，大屏实时追加）。 */
+  readonly broadcast?: (payload: unknown) => void;
 }
 
 /** web 产物位置只解析一次：每次请求都去 stat 三个目录没必要。 */
@@ -310,6 +312,7 @@ export async function handleRequest(
     }
     try {
       const entry = runtime.reportIntent(body);
+      context.broadcast?.({ type: 'journal', entry });
       sendJson(response, 201, entry);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

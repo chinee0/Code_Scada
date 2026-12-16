@@ -14,9 +14,8 @@ import { readFileSync } from 'node:fs';
 import { ProposalError, validateProposalInput } from '@code-scada/core';
 import type { ArchitectureProposal, ProposalEvaluation, ProposalProgress } from '@code-scada/core';
 
-import { detectDevServer } from '../../session/report-client.js';
+import { discoverLiveServers } from '../../session/live-bridge.js';
 import { createRuntime } from '../../session/runtime-factory.js';
-import { DEFAULT_PORT } from '../../shared/constants.js';
 import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 
@@ -170,7 +169,8 @@ export async function runPropose(options: ProposeOptions): Promise<number> {
   }
 
   // 探测同仓库的 dev/Desktop：命中就热推，让大屏立刻切到预演态。
-  const baseUrl = options.url ?? (await detectDevServer(options.root, DEFAULT_PORT));
+  // 走运行中服务注册表：Electron 桌面端监听随机端口，固定端口 6205 只是兜底。
+  const baseUrl = options.url ?? (await discoverLiveServers(options.root))[0] ?? null;
   if (baseUrl !== null) return pushRemote(baseUrl, proposal, options);
 
   try {

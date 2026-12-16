@@ -78,6 +78,7 @@ export async function runDev(options: DevOptions): Promise<number> {
     runtime,
     port: options.port,
     logger: options.logger,
+    register: 'dev',
   });
 
   runtime.startWatching();

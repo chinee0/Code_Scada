@@ -16,6 +16,11 @@
 import { MERMAID_DEFAULTS } from '@code-scada/core';
 
 import type { ActiveProposalState, ProposalSession } from '../../session/proposal-session.js';
+import {
+  clearProposalOnLiveServers,
+  pushJournalToPrimaryLiveServer,
+  pushProposalToLiveServers,
+} from '../../session/live-bridge.js';
 import { silentLogger } from '../../shared/log.js';
 import { WorkspaceManager } from '../../session/workspace-manager.js';
 import type { WorkspaceOpenInput } from '../../session/workspace-manager.js';
@@ -78,8 +83,8 @@ function managerFor(target: WorkspaceRuntime | WorkspaceManager): WorkspaceManag
   return manager;
 }
 
-/** 预演结果的紧凑摘要：Agent 落码前要看的就这几项。 */
-function describeProposal(active: ActiveProposalState): string {
+/** 预演结果的紧凑摘要：Agent 落码前要看的就这几项（`pushedTo` = 已热推的运行中服务）。 */
+function describeProposal(active: ActiveProposalState, pushedTo: readonly string[]): string {
   const delta = active.evaluation.delta;
   const alertLine = (alert: { severity: string; rule: string; from: string; to: string | null }): string =>
     `${alert.severity} ${alert.rule}: ${alert.from}${alert.to === null ? '' : ` → ${alert.to}`}`;
@@ -93,6 +98,7 @@ function describeProposal(active: ActiveProposalState): string {
       cyclesAdded: delta.cyclesAdded.map((cycle) => `${cycle.scope}: ${cycle.members.join(' → ')}`),
       warnings: active.evaluation.warnings,
       progress: active.progress,
+      pushedTo,
     },
     null,
     2,
@@ -177,7 +183,11 @@ async function handleToolCall(
     runtime.refresh();
 
     if (toolName === 'report_change') {
-      const entry = runtime.reportIntent(args);
+      // 先推给同仓库的运行中服务（桌面端 / dev）：命中就由它绑定并落盘，**绝不再本地
+      // reportIntent**——否则同一份 journal.jsonl 会被写两遍。未命中才回退本地落盘。
+      const remote = await pushJournalToPrimaryLiveServer(runtime.root, args);
+      const entry = remote === null ? runtime.reportIntent(args) : remote.entry;
+      const pushedTo = remote === null ? [] : [remote.url];
       return ok(
         id,
         textResult(
@@ -190,6 +200,7 @@ async function handleToolCall(
               alertsRaised: entry.delta.alertsRaised.length,
               filesAdded: entry.delta.files.added,
               edgesAdded: entry.delta.edgesAdded.length,
+              pushedTo,
             },
             null,
             2,
@@ -244,13 +255,16 @@ async function handleToolCall(
       if (summary !== undefined) payload['summary'] = summary;
 
       const session: ProposalSession = runtime.proposals;
+      let active: ActiveProposalState;
       if (mode === 'merge') {
         if (idArg === undefined) throw new Error('mode=merge 需要 id（合并到哪份方案）');
-        const patched = session.patch(idArg, payload, { activate: activate !== false });
-        return ok(id, textResult(describeProposal(patched)));
+        active = session.patch(idArg, payload, { activate: activate !== false });
+      } else {
+        active = session.upsert(payload, { activate: activate !== false });
       }
-      const created = session.upsert(payload, { activate: activate !== false });
-      return ok(id, textResult(describeProposal(created)));
+      // 本地先落定（离线可用 + 同会话 export_mermaid 一致），再热推同仓库的运行中服务。
+      const pushedTo = await pushProposalToLiveServers(runtime.root, active.proposal, activate !== false);
+      return ok(id, textResult(describeProposal(active, pushedTo)));
     }
 
     // clear_proposal
@@ -259,16 +273,26 @@ async function handleToolCall(
     const session = runtime.proposals;
     if (clearId === undefined) {
       session.deactivate();
-      return ok(id, textResult(JSON.stringify({ activeId: null }, null, 2)));
+      const pushedTo = await clearProposalOnLiveServers(runtime.root, { delete: shouldDelete });
+      return ok(id, textResult(JSON.stringify({ activeId: null, pushedTo }, null, 2)));
     }
     if (shouldDelete) {
-      return ok(id, textResult(JSON.stringify(session.remove(clearId), null, 2)));
+      const removed = session.remove(clearId);
+      const pushedTo = await clearProposalOnLiveServers(runtime.root, { id: clearId, delete: true });
+      return ok(id, textResult(JSON.stringify({ ...removed, pushedTo }, null, 2)));
     }
     const wasActive = session.activeIdOf() === clearId;
     if (wasActive) session.deactivate();
+    const pushedTo = await clearProposalOnLiveServers(runtime.root, { id: clearId, delete: false });
     return ok(
       id,
-      textResult(JSON.stringify({ activeId: session.activeIdOf(), deactivated: wasActive }, null, 2)),
+      textResult(
+        JSON.stringify(
+          { activeId: session.activeIdOf(), deactivated: wasActive, pushedTo },
+          null,
+          2,
+        ),
+      ),
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

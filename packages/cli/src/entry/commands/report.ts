@@ -12,8 +12,9 @@
 
 import { detectDevServer, postJournal } from '../../session/report-client.js';
 import type { ReportPayload } from '../../session/report-client.js';
+import { discoverLiveServers } from '../../session/live-bridge.js';
 import { createRuntime } from '../../session/runtime-factory.js';
-import { DEFAULT_PORT, DETECT_TIMEOUT_MS } from '../../shared/constants.js';
+import { DETECT_TIMEOUT_MS } from '../../shared/constants.js';
 import type { LanguageId } from '../../shared/language-detect.js';
 import type { Logger } from '../../shared/log.js';
 
@@ -48,11 +49,14 @@ export async function runReport(options: ReportOptions): Promise<number> {
 
   let targetUrl = options.url;
   if (targetUrl === null) {
-    const detected = await detectDevServer(
-      options.root,
-      options.port ?? DEFAULT_PORT,
-      options.timeoutMs ?? DETECT_TIMEOUT_MS,
-    );
+    // 显式指定端口 → 保持老行为；否则走运行中服务注册表，自动命中 Electron 随机端口，
+    // 固定端口 6205 由 discoverLiveServers 作为兜底候选保留。
+    const detected =
+      options.port !== undefined
+        ? await detectDevServer(options.root, options.port, options.timeoutMs ?? DETECT_TIMEOUT_MS)
+        : (await discoverLiveServers(options.root, {
+            timeoutMs: options.timeoutMs ?? DETECT_TIMEOUT_MS,
+          }))[0] ?? null;
     if (detected !== null) {
       options.logger.info(`检测到同仓库的运行中服务 ${detected}，走 HTTP 上报（会触发大屏实时推送）`);
       targetUrl = detected;

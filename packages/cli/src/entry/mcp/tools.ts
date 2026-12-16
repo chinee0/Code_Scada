@@ -13,7 +13,7 @@ export const MCP_TOOLS = [
   {
     name: 'report_change',
     description:
-      '上报一次改动意图（你打算/刚做了什么）。服务端会自动抓取当刻的结构异变并绑定成一条记录，写入**用户级状态目录**的 journal.jsonl（对目标仓库零写入）。',
+      '上报一次改动意图（你打算/刚做了什么）。服务端会自动抓取当刻的结构异变并绑定成一条记录，写入**用户级状态目录**的 journal.jsonl（对目标仓库零写入）。若本机运行着同仓库的 Desktop/开发服务，会自动热推到大屏实时生效并返回 `pushedTo`（此时不再重复写本地 journal）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -57,7 +57,7 @@ export const MCP_TOOLS = [
   {
     name: 'propose_changes',
     description:
-      '保存一份拟修改方案并立刻预演（不写盘、不改你的代码）：返回预演新增/消除的告警、新环、幻觉自检 warnings 与落地进度。落码前用它自检纠偏。',
+      '保存一份拟修改方案并立刻预演（不写盘、不改你的代码）：返回预演新增/消除的告警、新环、幻觉自检 warnings 与落地进度。落码前用它自检纠偏。若本机运行着同仓库的 Desktop/开发服务，会自动热推到大屏实时生效并返回 `pushedTo`。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -93,7 +93,7 @@ export const MCP_TOOLS = [
   {
     name: 'clear_proposal',
     description:
-      '退出拟修改预览（不传 id 时）。给 id + delete=true 会连同方案文件一起删除；只给 id 则该方案处于激活态时退出预览。',
+      '退出拟修改预览（不传 id 时）。给 id + delete=true 会连同方案文件一起删除；只给 id 则该方案处于激活态时退出预览。若本机运行着同仓库的 Desktop/开发服务，会自动同步退出/删除并返回 `pushedTo`。',
     inputSchema: {
       type: 'object',
       properties: {
