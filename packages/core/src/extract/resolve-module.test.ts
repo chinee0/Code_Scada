@@ -132,12 +132,12 @@ describe('模块解析 · 子树重基（stripPrefix）', () => {
   const mapping: PathMapping = {
     baseUrl: '',
     paths: { '@/*': ['src/*'] },
-    stripPrefix: 'src/features/flow2',
+    stripPrefix: 'src/features/sample',
   };
 
   it('别名目标落在采样根内 → internal / certain', () => {
     const result = resolveModuleSpecifier(
-      '@/features/flow2/core/a',
+      '@/features/sample/core/a',
       'index.ts',
       FILES,
       mapping,
@@ -156,11 +156,11 @@ describe('模块解析 · 子树重基（stripPrefix）', () => {
 
   it('没有 stripPrefix 时行为不变（--root 指向仓根）', () => {
     const rootMapping: PathMapping = { baseUrl: '', paths: { '@/*': ['src/*'] } };
-    const files = new Set(['src/features/flow2/core/a.ts', 'src/theme/colors.ts']);
+    const files = new Set(['src/features/sample/core/a.ts', 'src/theme/colors.ts']);
     expect(
-      resolveModuleSpecifier('@/features/flow2/core/a', 'index.ts', files, rootMapping),
+      resolveModuleSpecifier('@/features/sample/core/a', 'index.ts', files, rootMapping),
     ).toEqual({
-      to: 'src/features/flow2/core/a.ts',
+      to: 'src/features/sample/core/a.ts',
       targetKind: 'internal',
       confidence: 'certain',
     });

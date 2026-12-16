@@ -15,6 +15,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 
+import { ActivityHub } from '../../session/activity-hub.js';
 import type { ActiveServerKind } from '../../session/live-bridge.js';
 import { WorkspaceManager } from '../../session/workspace-manager.js';
 import type { WorkspaceRuntime } from '../../session/workspace-session.js';
@@ -42,6 +43,7 @@ export interface ServerOptions {
 export interface ServerHandle {
   readonly port: number;
   readonly url: string;
+  readonly activityHub: ActivityHub;
   close(): Promise<void>;
 }
 
@@ -72,9 +74,11 @@ function sendTo(socket: WebSocket, payload: unknown): void {
 export async function startServer(options: ServerOptions): Promise<ServerHandle> {
   const { logger } = options;
   const manager = resolveManager(options);
+  const activityHub = new ActivityHub(manager);
   const host = options.host ?? '127.0.0.1';
   const serverReadonly = options.readonly === true;
   let baseUrl = '';
+  let lastActiveTabId = manager.activeTabId;
 
   const server: Server = createServer((request, response) => {
     void handleRequest(request, response, makeContext()).catch((error: unknown) => {
@@ -104,6 +108,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     host,
     baseUrl,
     readonly: serverReadonly,
+    activityHub,
     ...(options.onOpenWindow === undefined ? {} : { onOpenWindow: options.onOpenWindow }),
     broadcastToTab,
   });
@@ -126,11 +131,28 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     const runtime = bound === null ? manager.current : manager.runtimeFor(bound);
     if (runtime === null) sendTo(socket, { type: 'empty' });
     else sendTo(socket, { type: 'state', tabId: bound ?? activeId, state: runtime.state });
+    const targetTab = bound ?? manager.activeTabId;
+    if (targetTab !== null && manager.runtimeFor(targetTab) !== null) {
+      const snapshot = activityHub.snapshotFor(targetTab);
+      if (snapshot.leases.length > 0 || snapshot.recent.length > 0) {
+        sendTo(socket, { type: 'activity', tabId: targetTab, ...snapshot });
+      }
+    }
   });
 
   const unsubscribe = manager.onTabEvent((event) => {
     if (event.kind === 'tabs') {
       broadcast({ type: 'tabs', activeTabId: event.activeTabId, tabs: event.tabs, readonly: serverReadonly });
+      if (event.activeTabId !== lastActiveTabId) {
+        lastActiveTabId = event.activeTabId;
+        if (event.activeTabId !== null) {
+          const snapshot = activityHub.snapshotFor(event.activeTabId);
+          if (snapshot.leases.length > 0 || snapshot.recent.length > 0) {
+            const frame = { type: 'activity', tabId: event.activeTabId, ...snapshot };
+            for (const [socket, bound] of bindings) if (bound === null) sendTo(socket, frame);
+          }
+        }
+      }
       return;
     }
     if (event.kind === 'empty') {
@@ -144,6 +166,9 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
         sendTo(socket, frame);
       }
     }
+  });
+  const unsubscribeActivity = activityHub.onActivity(({ tabId, snapshot }) => {
+    broadcastToTab(tabId, { type: 'activity', tabId, ...snapshot });
   });
 
   await new Promise<void>((resolvePromise, reject) => {
@@ -179,8 +204,11 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
   return {
     port,
     url: baseUrl,
+    activityHub,
     async close(): Promise<void> {
       unsubscribe();
+      unsubscribeActivity();
+      activityHub.dispose();
       if (cleanupRegistration !== null) {
         cleanupRegistration();
         cleanupRegistration = null;

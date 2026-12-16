@@ -75,7 +75,7 @@ export interface SamplingOptions {
   /**
    * 非空时**只**采样这些前缀（相对采样根）。
    *
-   * 大仓的真实用法：`--root <项目根> --scope src/features/flow2`。
+   * 大仓的真实用法：`--root <项目根> --scope src/features/sample`。
    * 这样 tsconfig 的 `paths` 仍然按仓根解析（别名不丢），但只有目标子树进图。
    */
   readonly include?: readonly string[];

@@ -259,7 +259,7 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
           className="ws-input mono"
           value={scopeText}
           onChange={(event) => setScopeText(event.target.value)}
-          placeholder="可选，如 src/features/flow2（逗号分隔）"
+          placeholder="可选，如 src/features/sample（逗号分隔）"
           autoComplete="off"
           spellCheck={false}
         />

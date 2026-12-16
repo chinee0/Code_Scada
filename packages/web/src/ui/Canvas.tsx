@@ -13,14 +13,16 @@
 
 import cytoscape from 'cytoscape';
 import type { Core, ElementDefinition } from 'cytoscape';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { GraphModel } from '../graph/model';
+import type { ActivityStore } from '../session/activity-store';
 import { DIMENSIONS, applyEdgeRoute, buildElements } from '../graph/elements';
 import { MAX_ZOOM, MIN_ZOOM, attachViewportControls, zoomAroundCenter } from './viewport';
 import { GRAPH_STYLES } from '../graph/styles';
 import { createLayoutWorker, fallbackLayout } from '../graph/layout';
 import type { EdgeRoute, LayoutDirection, LayoutRequest, LayoutResponse, Point } from '../graph/layout';
+import { CursorOverlay } from './CursorOverlay';
 
 interface CanvasProps {
   readonly graph: GraphModel;
@@ -28,6 +30,8 @@ interface CanvasProps {
   readonly direction: LayoutDirection;
   readonly onSelectNode: (id: string) => void;
   readonly onBackground: () => void;
+  readonly activityStore: ActivityStore;
+  readonly showCursors: boolean;
 }
 
 
@@ -98,7 +102,7 @@ function applyFocus(cy: Core, id: string | null): void {
   });
 }
 
-export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground }: CanvasProps) {
+export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground, activityStore, showCursors }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -109,6 +113,36 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
 
   const handlers = useRef({ onSelectNode, onBackground });
   handlers.current = { onSelectNode, onBackground };
+  const layoutSyncRef = useRef<Set<() => void>>(new Set());
+  const registerLayoutSync = useCallback((fn: () => void): (() => void) => {
+    layoutSyncRef.current.add(fn);
+    return () => { layoutSyncRef.current.delete(fn); };
+  }, []);
+  const viewportSyncRef = useRef<Set<() => void>>(new Set());
+  const viewportAttachedRef = useRef(false);
+  const dispatchViewport = useCallback((): void => {
+    for (const sync of viewportSyncRef.current) sync();
+  }, []);
+  const syncViewportAttachment = useCallback((): void => {
+    const cy = cyRef.current;
+    if (cy === null) return;
+    const attached = viewportAttachedRef.current;
+    if (viewportSyncRef.current.size > 0 && !attached) {
+      cy.on('pan zoom resize', dispatchViewport);
+      viewportAttachedRef.current = true;
+    } else if (viewportSyncRef.current.size === 0 && attached) {
+      cy.off('pan zoom resize', dispatchViewport);
+      viewportAttachedRef.current = false;
+    }
+  }, [dispatchViewport]);
+  const registerViewportSync = useCallback((fn: () => void): (() => void) => {
+    viewportSyncRef.current.add(fn);
+    syncViewportAttachment();
+    return () => {
+      viewportSyncRef.current.delete(fn);
+      syncViewportAttachment();
+    };
+  }, [syncViewportAttachment]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -149,12 +183,17 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
     });
 
     cyRef.current = cy;
+    syncViewportAttachment();
     return () => {
       detachViewport();
+      if (viewportAttachedRef.current) {
+        cy.off('pan zoom resize', dispatchViewport);
+        viewportAttachedRef.current = false;
+      }
       cy.destroy();
       cyRef.current = null;
     };
-  }, []);
+  }, [dispatchViewport, syncViewportAttachment]);
 
   // 布局：只依赖 graph 与方向。
   useEffect(() => {
@@ -216,6 +255,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
         .update();
       cy.layout({ name: 'preset', fit: false }).run();
       cy.fit(undefined, 56);
+      for (const sync of layoutSyncRef.current) sync();
     };
 
     const worker = workerRef.current ?? (workerRef.current = createLayoutWorker());
@@ -306,6 +346,14 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
           适应
         </button>
       </div>
+      <CursorOverlay
+        store={activityStore}
+        cyRef={cyRef}
+        containerRef={containerRef}
+        registerLayoutSync={registerLayoutSync}
+        registerViewportSync={registerViewportSync}
+        enabled={showCursors}
+      />
     </>
   );
 }

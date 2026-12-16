@@ -9,6 +9,8 @@ import type {
   ApiState,
   ApiTabSummary,
 } from '../drivers/api-types';
+import type { ApiActivitySnapshot } from '../drivers/activity-types';
+import type { ActivityStore } from './activity-store';
 import { resolveTabSelection } from './tab-selection';
 
 export interface TabStreamOptions {
@@ -25,6 +27,7 @@ export interface TabStreamOptions {
   readonly setError: (value: string | null) => void;
   readonly onReadonlyDetected: () => void;
   readonly onPinnedMissing: (tabId: string | null) => void;
+  readonly activityStore: ActivityStore;
 }
 
 export function useTabStream(options: TabStreamOptions): void {
@@ -42,6 +45,7 @@ export function useTabStream(options: TabStreamOptions): void {
     setError,
     onReadonlyDetected,
     onPinnedMissing,
+    activityStore,
   } = options;
 
   useEffect(() => {
@@ -71,6 +75,7 @@ export function useTabStream(options: TabStreamOptions): void {
             readonly?: boolean;
             state?: ApiState;
             entry?: ApiJournalEntry;
+            leases?: ApiActivitySnapshot['leases']; conflicts?: ApiActivitySnapshot['conflicts']; recent?: ApiActivitySnapshot['recent'];
           };
           if (payload.type === 'tabs' && Array.isArray(payload.tabs)) {
             const nextTabs = payload.tabs;
@@ -84,13 +89,19 @@ export function useTabStream(options: TabStreamOptions): void {
             }
             const resolved = resolveTabSelection(pinnedTabId ?? null, nextTabs, nextActive);
             if (resolved.fellBack) onPinnedMissing(resolved.tabId);
+            const nextEffective = resolved.fellBack ? (resolved.tabId ?? nextActive) : (pinnedTabId ?? nextActive);
+            activityStore.setTab(nextEffective);
           }
           if (payload.type === 'empty') {
             setState(null);
             setRefs(null);
             setJournal([]);
+            activityStore.clear();
             setReady(true);
             setError(null);
+          }
+          if (payload.type === 'activity') {
+            activityStore.applyFrame(payload.tabId ?? null, { leases: payload.leases ?? [], conflicts: payload.conflicts ?? [], recent: payload.recent ?? [] });
           }
           if (payload.type === 'state' && payload.state !== undefined) {
             if (
@@ -134,5 +145,6 @@ export function useTabStream(options: TabStreamOptions): void {
     setError,
     onReadonlyDetected,
     onPinnedMissing,
+    activityStore,
   ]);
 }

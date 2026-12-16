@@ -129,13 +129,13 @@ describe('采样规则 · 口径指纹', () => {
 });
 
 describe('采样 · 子树聚焦（include）', () => {
-  const options = { includeTests: false, exclude: [], include: ['src/features/flow2'] };
+  const options = { includeTests: false, exclude: [], include: ['src/features/sample'] };
 
   it('只保留匹配前缀的路径（按路径段，不是字符串前缀）', () => {
-    expect(shouldSample('src/features/flow2/a.ts', options)).toBe(true);
-    expect(shouldSample('src/features/flow2/deep/b.tsx', options)).toBe(true);
+    expect(shouldSample('src/features/sample/a.ts', options)).toBe(true);
+    expect(shouldSample('src/features/sample/deep/b.tsx', options)).toBe(true);
     // 同前缀但不是同一段目录：不能被误收
-    expect(shouldSample('src/features/flow2-extra/a.ts', options)).toBe(false);
+    expect(shouldSample('src/features/sample-extra/a.ts', options)).toBe(false);
     expect(shouldSample('src/other/a.ts', options)).toBe(false);
   });
 
@@ -150,12 +150,12 @@ describe('采样 · 子树聚焦（include）', () => {
   it('collectWorkspaceFiles 只收子树内的文件', () => {
     const root = mkdtempSync(join(tmpdir(), 'scada-scope-'));
     try {
-      mkdirSync(join(root, 'src', 'features', 'flow2'), { recursive: true });
+      mkdirSync(join(root, 'src', 'features', 'sample'), { recursive: true });
       mkdirSync(join(root, 'src', 'other'), { recursive: true });
-      writeFileSync(join(root, 'src', 'features', 'flow2', 'a.ts'), 'export const a = 1;\n');
+      writeFileSync(join(root, 'src', 'features', 'sample', 'a.ts'), 'export const a = 1;\n');
       writeFileSync(join(root, 'src', 'other', 'b.ts'), 'export const b = 1;\n');
       const files = [...collectWorkspaceFiles(root, options).keys()];
-      expect(files).toEqual(['src/features/flow2/a.ts']);
+      expect(files).toEqual(['src/features/sample/a.ts']);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

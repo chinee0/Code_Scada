@@ -14,6 +14,7 @@ export const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（
   code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang <auto|ts|python|ts,python>] [--python-path <dir>]... [--include-tests] [--json]
   code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
   code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--root <dir>] [--lang ...] [--python-path <dir>]...
+  code-scada activity --file <path> [--phase editing|saved|idle] [--session <id>] [--actor <name>] [--kind agent|human] [--root <dir>] [--url <url>] [--print-hook]
   code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--deliver none|new-tab|new-window|independent[:port]] [--no-activate] [--json]
   code-scada open    [--root <dir>] [--proposal <id|file>] [--new-window] [--independent [--port <n>] [--readonly]] [--no-open] [--json] [--lang ...] [--python-path <dir>]...
                      [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--include-tests]
@@ -28,6 +29,7 @@ export const USAGE = `Code SCADA ${CLI_VERSION} · 软件结构 DSP 监视台（
            不占端口、不挂 watch、不弹浏览器；--json 输出与 MCP get_architecture_state 同源
   diff     对比两个 Git ref（head 省略时与当前工作区）
   report   上报一条意图，服务端自动绑定当刻结构异变
+  activity 上报实时编辑活动（纯内存租约）；--print-hook 打印跨宿主极薄 Hook 命令（直连 dist/entry/hook-emit.js，不走重 CLI）
   propose  保存一份拟修改方案并**事前预演**：打印拟增/改/删、预演新增红灯与新环、幻觉自检
            --file - 从 stdin 读 JSON；默认只在本地落盘预演、**不抢占桌面端**（检测到桌面端时 stderr 提示）
            --deliver new-tab|new-window 投送到桌面端后台新标签/新窗口；independent[:port] 起独立只读观察服务

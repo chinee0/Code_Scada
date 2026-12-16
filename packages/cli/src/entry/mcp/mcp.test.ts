@@ -3,7 +3,7 @@
  *
  * 覆盖四件事：
  * 1. JSON-RPC 分发本身（initialize / 通知 / 未知方法 / 未知工具）；
- * 2. 六个工具的真实行为（含拟修改与导出）；
+ * 2. 七个工具的真实行为（含拟修改、导出与实时活动）；
  * 3. **动态切仓**：空态 → 开 A → 开 B（Python + pythonPaths）→ 非法目录不拖垮当前仓；
  * 4. stdio 循环：每一行都必须是合法 JSON-RPC 帧，一个字杂音都不能有。
  */
@@ -22,6 +22,7 @@ import { silentLogger } from '../../shared/log.js';
 import { handleMcpRequest, summarizeState } from './handler.js';
 import { MCP_TOOLS } from './tools.js';
 import { serveMcp } from './serve.js';
+import { startServer } from '../http/server.js';
 
 let root = '';
 let pyRoot = '';
@@ -97,7 +98,7 @@ describe('MCP · JSON-RPC 分发', () => {
     ).toBeNull();
   });
 
-  it('tools/list 暴露六个工具（含 open_workspace）', async () => {
+  it('tools/list 暴露七个工具（含 open_workspace / report_activity）', async () => {
     const response = await handleMcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, runtime);
     const tools = (response?.['result'] as { tools: { name: string }[] }).tools;
     expect(tools.map((tool) => tool.name)).toEqual([
@@ -107,6 +108,7 @@ describe('MCP · JSON-RPC 分发', () => {
       'propose_changes',
       'clear_proposal',
       'open_workspace',
+      'report_activity',
     ]);
   });
 
@@ -139,6 +141,76 @@ describe('MCP · 既有工具（async 化后行为不变）', () => {
     const response = await callTool('report_change', { feature: '只有 feature' });
     expect(isErrorOf(response)).toBe(true);
     expect(firstText(response)).toContain('measures');
+  });
+
+  it('report_activity 无运行中服务时静默返回 ok:true + matchedTabs:[]，并署名为 MCP 会话', async () => {
+    const manager = WorkspaceManager.create({
+      logger: silentLogger,
+      initialRuntime: runtime,
+      recordRecent: false,
+    });
+    const response = await callTool(
+      'report_activity',
+      { file: 'src/a.ts', phase: 'editing' },
+      7,
+      manager,
+    );
+    const payload = JSON.parse(firstText(response)) as {
+      ok: boolean;
+      sessionId: string;
+      matchedTabs: string[];
+      conflicts: unknown[];
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.sessionId).toBe(manager.sessionId);
+    expect(payload.matchedTabs).toEqual([]);
+    expect(payload.conflicts).toEqual([]);
+  });
+
+  it('report_activity 投送到同仓库运行中的 desktop 服务并返回 matchedTabs', async () => {
+    const manager = WorkspaceManager.create({
+      logger: silentLogger,
+      initialRuntime: runtime,
+      recordRecent: false,
+    });
+    const server = await startServer({
+      manager,
+      port: 0,
+      logger: silentLogger,
+      register: 'desktop',
+    });
+    try {
+      const response = await callTool(
+        'report_activity',
+        { file: 'src/a.ts', phase: 'editing', actor: 'mcp-agent' },
+        8,
+        manager,
+      );
+      const payload = JSON.parse(firstText(response)) as {
+        ok: boolean;
+        sessionId: string;
+        matchedTabs: string[];
+        conflicts: unknown[];
+      };
+      expect(payload.ok).toBe(true);
+      expect(payload.sessionId).toBe(manager.sessionId);
+      expect(payload.matchedTabs).toEqual([manager.activeTabId]);
+      expect(payload.conflicts).toEqual([]);
+
+      const listed = (await (
+        await fetch(`${server.url}/api/activity?tab=${encodeURIComponent(manager.activeTabId ?? '')}`)
+      ).json()) as {
+        leases: { sessionId: string; actor: string; file: string }[];
+      };
+      expect(listed.leases[0]).toMatchObject({
+        sessionId: manager.sessionId,
+        actor: 'mcp-agent',
+        file: 'src/a.ts',
+      });
+    } finally {
+      await server.close();
+      manager.close();
+    }
   });
 
   it('get_architecture_state 同时给出存量告警分项与诊断', async () => {
@@ -294,7 +366,7 @@ describe('MCP · stdio 循环只用 JSON 帧', () => {
   });
 
   it('工具清单稳定（schema 数量 = 工具数量）', () => {
-    expect(MCP_TOOLS).toHaveLength(6);
+    expect(MCP_TOOLS).toHaveLength(7);
     for (const tool of MCP_TOOLS) {
       expect(tool.inputSchema.type).toBe('object');
     }

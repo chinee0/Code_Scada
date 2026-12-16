@@ -6,6 +6,9 @@
  * 2. 零抢占默认：propose/clear 默认 `target="session"` 只动本会话；显式 target 才投送。
  */
 
+import { isAbsolute, resolve } from 'node:path';
+
+import { pushActivityToLiveServers } from '../../session/live-bridge.js';
 import { deliverClear, deliverProposal } from '../../session/proposal-delivery.js';
 import type { DeliveryResult, DeliverySpec } from '../../session/proposal-delivery.js';
 import type { ActiveProposalState, ProposalSession } from '../../session/proposal-session.js';
@@ -235,4 +238,47 @@ export async function clearProposalTool(
   const origin = pushedOriginOf(delivery);
   const pushedTo = origin === null ? [] : [origin];
   return JSON.stringify({ ...localResult, delivery, pushedTo }, null, 2);
+}
+
+export async function reportActivityTool(
+  runtime: WorkspaceRuntime,
+  manager: WorkspaceManager,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const fileArg = typedArg(args, 'file', 'string') as string | undefined;
+  if (fileArg === undefined || fileArg.trim() === '') {
+    throw new Error('report_activity 需要 file');
+  }
+  const phase = (typedArg(args, 'phase', 'string') as string | undefined) ?? 'editing';
+  if (phase !== 'editing' && phase !== 'saved' && phase !== 'idle') {
+    throw new Error(`phase 只能是 editing / saved / idle，收到 ${phase}`);
+  }
+  const actorArg = typedArg(args, 'actor', 'string') as string | undefined;
+  const ttlMs = typedArg(args, 'ttlMs', 'number') as number | undefined;
+  if (ttlMs !== undefined && (!Number.isFinite(ttlMs) || ttlMs <= 0)) {
+    throw new Error('ttlMs 必须是正数');
+  }
+  const tool = typedArg(args, 'tool', 'string') as string | undefined;
+  const file = isAbsolute(fileArg) ? resolve(fileArg) : resolve(runtime.root, fileArg);
+  const actor = actorArg !== undefined && actorArg.trim() !== '' ? actorArg.trim() : manager.sessionId;
+  const payload: Record<string, unknown> = {
+    sessionId: manager.sessionId,
+    actor,
+    kind: 'agent',
+    file,
+    phase,
+  };
+  if (ttlMs !== undefined) payload['ttlMs'] = ttlMs;
+  if (tool !== undefined && tool !== '') payload['tool'] = tool;
+  const result = await pushActivityToLiveServers(runtime.root, payload);
+  return JSON.stringify(
+    {
+      ok: true,
+      sessionId: manager.sessionId,
+      matchedTabs: result.matchedTabs,
+      conflicts: result.conflicts,
+    },
+    null,
+    2,
+  );
 }

@@ -1,7 +1,7 @@
 /**
  * 参数解析与入口校验（从 `cli.ts` 拆出来，只为不让它逼近 400 行红线）。
  *
- * 手写解析器的理由：命令一共 6 个、开关 ~20 个，引 commander/yargs 换来的只是
+ * 手写解析器的理由：命令一共 7 个、开关 ~20 个，引 commander/yargs 换来的只是
  * 一层需要维护的 DSL。规则也很简单：`--flag`、`--flag=value`、`--flag value`。
  *
  * **零门禁提醒**：本文件只判断"用法错"（返回错误信息），不判架构告警。
@@ -30,6 +30,7 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   'independent',
   'readonly',
   'new-window',
+  'print-hook',
 ]);
 
 /** 可重复的取值开关：`--scope a --scope b` 等价于 `--scope a,b`。 */

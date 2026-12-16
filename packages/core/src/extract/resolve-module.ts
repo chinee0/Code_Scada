@@ -46,9 +46,9 @@ interface Stem {
 /**
  * 把"相对 tsconfig 目录"的目标重基到"相对采样根"。
  *
- * 场景：`--root src/features/flow2`，而 `tsconfig.json` 在仓库根、`@/* -> ['src/*']`。
- * `@/features/flow2/core/a` 展开成 `src/features/flow2/core/a`（相对 tsconfig 目录），
- * 剥掉 `src/features/flow2/` 之后才是采样根里的 `core/a`。
+ * 场景：`--root src/features/sample`，而 `tsconfig.json` 在仓库根、`@/* -> ['src/*']`。
+ * `@/features/sample/core/a` 展开成 `src/features/sample/core/a`（相对 tsconfig 目录），
+ * 剥掉 `src/features/sample/` 之后才是采样根里的 `core/a`。
  *
  * 不以 `stripPrefix` 开头的目标位于采样根之外：直接算外部，
  * 既不误报 `maybe`，也不会在树上连出一根不存在的线。

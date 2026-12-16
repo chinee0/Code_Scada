@@ -62,7 +62,7 @@ sampling:
   # 排除项：目录名（任意层级）或路径前缀（相对采样根）
   exclude: ['coverage', 'src/generated']
   # 子树聚焦：非空时只采样这些前缀。大仓推荐配合 CLI 使用：
-  #   code-scada dev --root <项目根> --scope src/features/flow2
+  #   code-scada dev --root <项目根> --scope src/features/sample
   include: []
   # 采样语言：ts / python。缺省按 --lang、项目类型、仓库标记自动探测。
   # languages: ['ts', 'python']

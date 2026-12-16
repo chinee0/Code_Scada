@@ -60,3 +60,11 @@ export type {
   NodeKind,
   Signal,
 } from './drivers/api-types';
+export type {
+  ApiActivityConflict,
+  ApiActivityEvent,
+  ApiActivityKind,
+  ApiActivityLease,
+  ApiActivityPhase,
+  ApiActivitySnapshot,
+} from './drivers/activity-types';

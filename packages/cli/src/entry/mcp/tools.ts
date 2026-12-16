@@ -148,6 +148,23 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'report_activity',
+    description:
+      '上报当前正在编辑/保存的文件活动（纯内存租约，零落盘、零门禁）：自动署名为本 MCP 会话并短超时投送给同仓库运行中的可写桌面/dev 服务；服务未起也静默返回 ok:true。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: '被编辑文件路径（相对当前工作区 root 或绝对路径）' },
+        phase: { type: 'string', enum: ['editing', 'saved', 'idle'], description: '编辑阶段，默认 editing' },
+        actor: { type: 'string', description: '可选署名，缺省为本 MCP 会话 id' },
+        ttlMs: { type: 'number', description: '租约有效时长（ms），上限 60000' },
+        tool: { type: 'string', description: '可选工具名' },
+      },
+      required: ['file'],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 export const TOOL_NAMES: ReadonlySet<string> = new Set(MCP_TOOLS.map((tool) => tool.name));

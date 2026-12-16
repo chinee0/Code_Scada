@@ -1961,3 +1961,117 @@ button.danger:hover {
   border-color: var(--changed);
 }
 
+/* ---------- 实时协作光标叠加层 + 顶栏活动开关（v0.9-B） ---------- */
+.cursor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 6;
+}
+
+.cursor-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  will-change: transform, opacity;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease;
+  transform: translate3d(0, 0, 0);
+}
+
+.cursor-layer.is-panning .cursor-item {
+  transition: none;
+}
+
+.cursor-pointer {
+  display: block;
+  flex: none;
+}
+
+.cursor-pill {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 1px 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: #e2e8f0;
+  white-space: nowrap;
+  background: rgba(11, 15, 20, 0.88);
+  border: 1px solid var(--cursor-color, #38bdf8);
+  border-left-width: 2px;
+  border-radius: 3px;
+}
+
+.cursor-conflict {
+  color: #fecaca;
+  font-weight: 600;
+}
+
+.cursor-item.is-conflict .cursor-pill {
+  color: #fecaca;
+  background: rgba(69, 10, 10, 0.9);
+  border-color: var(--red);
+  animation: cursor-conflict-pulse 1.15s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+@keyframes cursor-conflict-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(1.05);
+  }
+}
+
+.cursor-item.is-saved .cursor-pill {
+  opacity: 0.62;
+  border-style: dashed;
+}
+
+.cursor-item.is-saved .cursor-pointer {
+  opacity: 0.72;
+}
+
+.activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.activity-toggle .activity-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+}
+
+.activity-toggle.is-off {
+  color: var(--text-mute);
+  border-color: var(--border-soft);
+}
+
+.activity-toggle.is-active {
+  color: #86efac;
+  border-color: #256b45;
+  background: rgba(20, 83, 45, 0.28);
+}
+
+.activity-toggle.is-conflict {
+  color: #fecaca;
+  border-color: var(--red);
+  background: rgba(69, 10, 10, 0.55);
+}
+
+.activity-toggle.is-conflict .activity-dot {
+  background: var(--red);
+}

@@ -61,10 +61,10 @@ describe('报告头 · 采样边界', () => {
         excludedByRule: 3,
         prunedDirs: ['tests', 'src/theme'],
       },
-      samplingInclude: ['src/features/flow2'],
+      samplingInclude: ['src/features/sample'],
     });
     expect(line).toContain('188 文件');
-    expect(line).toContain('scope: src/features/flow2');
+    expect(line).toContain('scope: src/features/sample');
     expect(line).toContain('跳过测试 24 文件');
     expect(line).toContain('规则排除 3 文件');
     expect(line).toContain('剪枝目录：tests、src/theme');
@@ -86,16 +86,16 @@ describe('报告头 · 触及层分布', () => {
     const line = renderTouchedLayersLine(
       delta({ added: ['src/ui/a.ts'], changed: ['src/drivers/b.ts', 'src/ui/c.ts'] }),
       projection({
-        'src/ui/a.ts': 'flow2-ui',
-        'src/ui/c.ts': 'flow2-ui',
-        'src/drivers/b.ts': 'flow2-drivers',
+        'src/ui/a.ts': 'sample-ui',
+        'src/ui/c.ts': 'sample-ui',
+        'src/drivers/b.ts': 'sample-drivers',
       }),
     );
-    expect(line).toContain('flow2-ui 2');
-    expect(line).toContain('flow2-drivers 1');
+    expect(line).toContain('sample-ui 2');
+    expect(line).toContain('sample-drivers 1');
     expect(line).toContain('共 3 文件');
     // ui 在前（数量多）
-    expect(line?.indexOf('flow2-ui')).toBeLessThan(line?.indexOf('flow2-drivers') ?? -1);
+    expect(line?.indexOf('sample-ui')).toBeLessThan(line?.indexOf('sample-drivers') ?? -1);
   });
 
   it('没有变动文件或没有投影时不输出', () => {
@@ -106,17 +106,17 @@ describe('报告头 · 触及层分布', () => {
   });
 
   it('删除文件未传 baseProjection 时落入 _unlayered，不会错归到首个业务层', () => {
-    const cur = projection({ 'src/core/live.ts': 'flow2-core', 'src/ui/page.tsx': 'flow2-ui' });
+    const cur = projection({ 'src/core/live.ts': 'sample-core', 'src/ui/page.tsx': 'sample-ui' });
     const line = renderTouchedLayersLine(delta({ removed: ['src/ui/old.tsx'] }), cur);
     expect(line).toContain('_unlayered 1');
-    expect(line).not.toContain('flow2-core');
+    expect(line).not.toContain('sample-core');
   });
 
   it('提供 baseProjection 时，删除文件按 base 侧层归属计入原所属层', () => {
-    const cur = projection({ 'src/core/live.ts': 'flow2-core' });
-    const base = projection({ 'src/core/live.ts': 'flow2-core', 'src/ui/old.tsx': 'flow2-ui' });
+    const cur = projection({ 'src/core/live.ts': 'sample-core' });
+    const base = projection({ 'src/core/live.ts': 'sample-core', 'src/ui/old.tsx': 'sample-ui' });
     const line = renderTouchedLayersLine(delta({ removed: ['src/ui/old.tsx'] }), cur, base);
-    expect(line).toContain('flow2-ui 1');
+    expect(line).toContain('sample-ui 1');
     expect(line).not.toContain('_unlayered');
   });
 });

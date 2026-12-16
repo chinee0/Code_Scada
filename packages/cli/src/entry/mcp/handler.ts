@@ -4,7 +4,7 @@
  * 刻意**不**在这里碰 `stdout`：本模块只返回对象，由 `serve.ts` 负责写帧。
  * 这样"绝不污染 stdio"就是可单测的性质，而不是靠纪律。
  *
- * 工具六个（schema 在 `tools.ts`）：
+ * 工具七个（schema 在 `tools.ts`）：
  * - `report_change` / `get_architecture_state` / `export_mermaid`
  * - `open_workspace` / `propose_changes` / `clear_proposal`（实现拆到 `tool-actions.ts`）
  *
@@ -20,7 +20,12 @@ import { summarizeState } from '../../session/state-summary.js';
 import { WorkspaceManager } from '../../session/workspace-manager.js';
 import type { WorkspaceRuntime } from '../../session/workspace-session.js';
 import { isRecord, typedArg } from './args.js';
-import { clearProposalTool, openWorkspaceTool, proposeChangesTool } from './tool-actions.js';
+import {
+  clearProposalTool,
+  openWorkspaceTool,
+  proposeChangesTool,
+  reportActivityTool,
+} from './tool-actions.js';
 import { MCP_TOOLS, TOOL_NAMES } from './tools.js';
 
 export { MCP_TOOLS, summarizeState };
@@ -131,6 +136,10 @@ async function handleToolCall(
 
     const runtime = manager.current;
     if (runtime === null) return ok(id, errorResult(NO_WORKSPACE));
+
+    if (toolName === 'report_activity') {
+      return ok(id, textResult(await reportActivityTool(runtime, manager, args)));
+    }
 
     // MCP 是**长驻**进程，但外面既没有 Watcher 也没有别的东西替它对齐磁盘。
     // 不 refresh，Agent 改完代码再问结构，拿到的永远是启动那一刻的快照——

@@ -1,6 +1,8 @@
 /** 多标签/工作区 HTTP 请求助手：把裸 fetch 从 `useScadaSession` 拆出，便于测试与会话瘦身。 */
 
 import { appendTabParam } from '../drivers/api-url';
+import { EMPTY_ACTIVITY } from '../drivers/activity-types';
+import type { ApiActivitySnapshot } from '../drivers/activity-types';
 import type {
   ApiJournalEntry,
   ApiRefs,
@@ -83,6 +85,24 @@ export async function loadTabDetails(tabId: string | null): Promise<{
     fetchJson<{ readonly entries: ApiJournalEntry[] }>(appendTabParam('/api/journal', tabId)),
   ]);
   return { refs, journal: journal.entries };
+}
+
+export async function loadTabActivity(tabId: string): Promise<ApiActivitySnapshot> {
+  try {
+    const response = await fetch(appendTabParam('/api/activity', tabId));
+    if (!response.ok) return EMPTY_ACTIVITY;
+    const body = (await response.json()) as Partial<ApiActivitySnapshot>;
+    if (
+      !Array.isArray(body.leases) ||
+      !Array.isArray(body.conflicts) ||
+      !Array.isArray(body.recent)
+    ) {
+      return EMPTY_ACTIVITY;
+    }
+    return { leases: body.leases, conflicts: body.conflicts, recent: body.recent };
+  } catch {
+    return EMPTY_ACTIVITY;
+  }
 }
 
 export function requestNewTab(

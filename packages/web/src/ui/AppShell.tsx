@@ -36,6 +36,7 @@ export function App() {
   const session = useScadaSession();
   const nav = useNavigation();
   const [tabError, setTabError] = useState<string | null>(null);
+  const [showCursors, setShowCursors] = useState(true);
 
   const compareHook = useVersionCompare({
     state: session.state,
@@ -254,6 +255,9 @@ export function App() {
         onOpenWorkspace={handleOpenWorkspace}
         connected={session.connected}
         readonly={session.readonly}
+        activityStore={session.activityStore}
+        showCursors={showCursors}
+        onToggleCursors={() => setShowCursors((value) => !value)}
         inbox={{ open: inbox.open, toggle: inbox.toggle }}
         level={nav.level}
         onlyChanged={nav.onlyChanged}
@@ -285,6 +289,8 @@ export function App() {
             direction={nav.direction}
             onSelectNode={(id) => nav.selectNode(shownRef.current, isComparing, id)}
             onBackground={() => nav.setSelectedId(null)}
+            activityStore={session.activityStore}
+            showCursors={showCursors}
           />
           <CanvasOverlay
             nav={nav}

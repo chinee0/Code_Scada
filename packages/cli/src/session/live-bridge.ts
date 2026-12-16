@@ -7,15 +7,19 @@
  */
 
 import type { ArchitectureProposal } from '@code-scada/core';
+import { isAbsolute } from 'node:path';
 
 import {
+  isPidAlive,
+  readActiveServers,
   removeActiveServer,
   upsertActiveServer,
 } from '../drivers/store/active-servers.js';
 import type { ActiveServerRecord } from '../drivers/store/active-servers.js';
 import type { JournalEntry } from '../drivers/store/journal.js';
 import type { Logger } from '../shared/log.js';
-import { discoverLiveServers } from './server-discovery.js';
+import { discoverLiveServers, normalizeRoot } from './server-discovery.js';
+import type { ActivityConflict } from './activity-tracker.js';
 
 export type { ActiveServerKind, ActiveServerRecord, ActiveServerTab } from '../drivers/store/active-servers.js';
 export type { JournalEntry };
@@ -23,6 +27,84 @@ export { discoverLiveServers, normalizeRootKey } from './server-discovery.js';
 export type { DiscoverLiveOptions } from './server-discovery.js';
 
 const PUSH_TIMEOUT_MS = 2000;
+const ACTIVITY_PUSH_TIMEOUT_MS = 150;
+const containsPath = (rootKey: string, fileKey: string): boolean =>
+  fileKey === rootKey || fileKey.startsWith(`${rootKey}/`);
+
+export interface ActivityPushResult {
+  readonly matchedTabs: readonly string[];
+  readonly conflicts: readonly ActivityConflict[];
+}
+
+/**
+ * 极短超时（默认 150ms）把活动投送给匹配 root 的运行中可写 desktop/dev 服务。
+ * 永远不抛错：服务未起、超时、坏响应都按"未命中"返回，绝不阻塞 Agent。
+ */
+export async function pushActivityToLiveServers(
+  root: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number = ACTIVITY_PUSH_TIMEOUT_MS,
+): Promise<ActivityPushResult> {
+  try {
+    const rootKey = normalizeRoot(root);
+    const fileArg = payload['file'];
+    const fileKey = typeof fileArg === 'string' && isAbsolute(fileArg) ? normalizeRoot(fileArg) : null;
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    for (const record of readActiveServers()) {
+      if (record.readonly === true || (record.kind !== 'desktop' && record.kind !== 'dev')) continue;
+      if (!isPidAlive(record.pid)) continue;
+      const candidates: string[] = [];
+      if (record.localRoot !== null) candidates.push(normalizeRoot(record.localRoot));
+      for (const tab of record.tabs ?? []) candidates.push(normalizeRoot(tab.localRoot));
+      const sameRoot = candidates.some(
+        (candidate) => candidate === rootKey || (fileKey !== null && containsPath(candidate, fileKey)),
+      );
+      if (!sameRoot) continue;
+      const base = record.url.replace(/\/+$/, '');
+      if (seen.has(base)) continue;
+      seen.add(base);
+      urls.push(base);
+    }
+    if (urls.length === 0) return { matchedTabs: [], conflicts: [] };
+    const hardTimeout =
+      Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : ACTIVITY_PUSH_TIMEOUT_MS;
+    const matched = new Set<string>();
+    const conflicts: ActivityConflict[] = [];
+    await Promise.all(
+      urls.map(async (base) => {
+        try {
+          const response = await fetch(`${base}/api/activity`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(hardTimeout),
+          });
+          if (!response.ok) {
+            await response.text().catch(() => '');
+            return;
+          }
+          const body: unknown = await response.json();
+          if (body === null || typeof body !== 'object' || Array.isArray(body)) return;
+          const record = body as { matchedTabs?: unknown; conflicts?: unknown };
+          if (Array.isArray(record.matchedTabs)) {
+            for (const tabId of record.matchedTabs) {
+              if (typeof tabId === 'string') matched.add(tabId);
+            }
+          }
+          if (Array.isArray(record.conflicts)) {
+            conflicts.push(...(record.conflicts as ActivityConflict[]));
+          }
+        } catch {
+          // 无抛出约定：单服务失败不影响其它服务与调用方。
+        }
+      }),
+    );
+    return { matchedTabs: [...matched].sort(), conflicts };
+  } catch {
+    return { matchedTabs: [], conflicts: [] };
+  }
+}
 
 export function registerServerInstance(record: ActiveServerRecord, logger: Logger): void {
   try {

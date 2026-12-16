@@ -26,6 +26,7 @@ import {
   scopeFlag,
   stringFlag,
 } from './args.js';
+import { runActivity } from './commands/activity.js';
 import { runDev } from './commands/dev.js';
 import { runDiff } from './commands/diff.js';
 import { runExport } from './commands/export.js';
@@ -137,6 +138,19 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           measures,
           notes: stringFlag(flags, 'notes'),
           actor: stringFlag(flags, 'actor'),
+        });
+      }
+
+      case 'activity': {
+        return await runActivity({
+          ...shared,
+          file: stringFlag(flags, 'file'),
+          phase: stringFlag(flags, 'phase'),
+          session: stringFlag(flags, 'session'),
+          actor: stringFlag(flags, 'actor'),
+          kind: stringFlag(flags, 'kind'),
+          url: stringFlag(flags, 'url'),
+          printHook: boolFlag(flags, 'print-hook'),
         });
       }
 

@@ -83,6 +83,7 @@ export class WorkspaceRuntime {
   private lastGitToken: string | null = null;
   private watcher: WatchCoordinator | null = null;
   private readonly listeners = new Set<StateListener>();
+  private readonly diskChangeListeners = new Set<(paths: readonly string[]) => void>();
   private constructor(options: SessionOptions) {
     this.root = options.root;
     this.logger = options.logger;
@@ -270,7 +271,10 @@ export class WorkspaceRuntime {
     };
   }
   applyChanges(changes: ReadonlyMap<string, string | null>): RuntimeState {
-    return applyChangesTo(this.changeTarget(), changes);
+    const state = applyChangesTo(this.changeTarget(), changes);
+    const written = [...changes.entries()].filter(([, content]) => content !== null).map(([path]) => path);
+    if (written.length > 0) for (const listener of this.diskChangeListeners) { try { listener(written); } catch {} }
+    return state;
   }
   refresh(): RuntimeState {
     return refreshTarget(this.changeTarget());
@@ -368,6 +372,10 @@ export class WorkspaceRuntime {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+  onDiskChanges(listener: (paths: readonly string[]) => void): () => void {
+    this.diskChangeListeners.add(listener);
+    return () => { this.diskChangeListeners.delete(listener); };
   }
 
   private emit(): void {

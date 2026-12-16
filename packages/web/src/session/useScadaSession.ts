@@ -9,7 +9,7 @@
  * 纯 HTTP 细节在 `tab-requests.ts`，WS 生命周期在 `useTabStream.ts`。
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   ApiJournalEntry,
@@ -19,8 +19,9 @@ import type {
   ApiWorkspaceInfo,
 } from '../drivers/api-types';
 import { buildUrlSearch, readUrlSelection, resolveTabSelection } from './tab-selection';
-import { loadTabDetails, loadTabSnapshot, requestCloseTab, requestFocusTab, requestNewTab, requestOpenCurrent, requestResetBaseline } from './tab-requests';
+import { loadTabActivity, loadTabDetails, loadTabSnapshot, requestCloseTab, requestFocusTab, requestNewTab, requestOpenCurrent, requestResetBaseline } from './tab-requests';
 import type { WorkspaceOpenInput, WorkspaceOpenMode } from './tab-requests';
+import { ActivityStore } from './activity-store';
 import { useTabStream } from './useTabStream';
 
 export type { WorkspaceOpenInput, WorkspaceOpenMode } from './tab-requests';
@@ -48,6 +49,7 @@ export interface ScadaSession {
   /** `null` = 跟随服务端焦点标签；非 null = 本窗口固定查看的标签（`?tab=` 深链）。 */
   readonly viewTabId: string | null;
   readonly readonly: boolean;
+  readonly activityStore: ActivityStore;
   readonly openWorkspace: (
     input: WorkspaceOpenInput,
     mode?: WorkspaceOpenMode,
@@ -82,6 +84,14 @@ export function useScadaSession(): ScadaSession {
   pinnedRef.current = pinnedTabId;
   const readonlyRef = useRef(readonly);
   readonlyRef.current = readonly;
+  const activityStore = useMemo(() => new ActivityStore(), []); const effectiveTabId = pinnedTabId ?? activeTabId;
+  useEffect(() => {
+    activityStore.setTab(effectiveTabId);
+    if (effectiveTabId === null) return undefined;
+    let cancelled = false;
+    void loadTabActivity(effectiveTabId).then((snapshot) => { if (!cancelled) activityStore.applyInitial(effectiveTabId, snapshot); });
+    return () => { cancelled = true; };
+  }, [effectiveTabId, activityStore]);
 
   const syncUrl = useCallback(
     (tabId: string | null, ro: boolean, preserveExtras = false): void => {
@@ -197,6 +207,7 @@ export function useScadaSession(): ScadaSession {
     setError,
     onReadonlyDetected,
     onPinnedMissing,
+    activityStore,
   });
 
   const localRoot = state?.localRoot ?? null;
@@ -291,6 +302,7 @@ export function useScadaSession(): ScadaSession {
     activeTabId,
     viewTabId: pinnedTabId,
     readonly,
+    activityStore,
     openWorkspace,
     focusTab,
     closeTab,

@@ -163,20 +163,20 @@ describe('tsconfig 定位与路径重基', () => {
       join(root, 'tsconfig.json'),
       JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['src/*'] } } }),
     );
-    mkdirSync(join(root, 'src', 'features', 'flow2', 'core'), { recursive: true });
-    writeFileSync(join(root, 'src', 'features', 'flow2', 'core', 'a.ts'), 'export const a = 1;\n');
+    mkdirSync(join(root, 'src', 'features', 'sample', 'core'), { recursive: true });
+    writeFileSync(join(root, 'src', 'features', 'sample', 'core', 'a.ts'), 'export const a = 1;\n');
     return root;
   }
 
   it('从子目录向上找到仓根 tsconfig，并算出 stripPrefix', () => {
     const root = makeRepo();
     try {
-      const sub = join(root, 'src', 'features', 'flow2');
+      const sub = join(root, 'src', 'features', 'sample');
       expect(findUpTsconfig(sub)).toBe(join(root, 'tsconfig.json'));
       const mapping = loadPathMapping(sub);
       expect(mapping).not.toBeNull();
       expect(mapping?.paths['@/*']).toEqual(['src/*']);
-      expect(mapping?.stripPrefix).toBe('src/features/flow2');
+      expect(mapping?.stripPrefix).toBe('src/features/sample');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

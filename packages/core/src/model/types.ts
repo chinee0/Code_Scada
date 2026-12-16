@@ -288,7 +288,7 @@ export interface PathMapping {
   readonly baseUrl: string | null;
   readonly paths: Readonly<Record<string, readonly string[]>>;
   /**
-   * 采样根相对 tsconfig 目录的路径（如 `src/features/flow2`）。
+   * 采样根相对 tsconfig 目录的路径（如 `src/features/sample`）。
    *
    * 只在使用 `--root <子目录>`、而 tsconfig 位于上层仓根时出现：
    * `paths` 展开出的目标以 tsconfig 目录为基准，需要先剥掉这段前缀才能落进采样根的坐标系。

@@ -6,7 +6,9 @@ import type { ApiState, ApiWorkspaceInfo } from '../drivers/api-types';
 import type { HostBridge } from '../drivers/host-bridge';
 import type { Level } from '../drivers/level';
 import type { MermaidPanel } from '../session/useMermaidExport';
+import type { ActivityStore } from '../session/activity-store';
 import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
+import { ActivityToggle } from './ActivityToggle';
 import { MermaidPopover } from './MermaidPopover';
 import { WorkspaceQuickSwitch, workspaceLanguage } from './WorkspaceSwitcher';
 
@@ -19,6 +21,9 @@ interface StatusBarProps {
     mode: WorkspaceOpenMode,
   ) => Promise<{ ok: boolean; error?: string }>;
   readonly connected: boolean;
+  readonly activityStore: ActivityStore;
+  readonly showCursors: boolean;
+  readonly onToggleCursors: () => void;
   /** 全局方案收件箱入口（打开时由会话钩子拉取 GET /api/inbox）。 */
   readonly inbox: { readonly open: boolean; readonly toggle: () => void };
   /** 只读观察：打开/切换项目与重置基线等写操作禁用。 */
@@ -168,6 +173,7 @@ export function StatusBar(props: StatusBarProps) {
 
       <span className="spacer" />
 
+      <ActivityToggle store={props.activityStore} enabled={props.showCursors} onToggle={props.onToggleCursors} />
       <button
         type="button"
         className={view === 'all' ? 'active' : ''}

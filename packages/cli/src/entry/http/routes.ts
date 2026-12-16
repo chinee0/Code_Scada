@@ -11,12 +11,14 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { ProposalError } from '@code-scada/core';
 
+import type { ActivityHub } from '../../session/activity-hub.js';
 import { WorkspaceSwitchError } from '../../session/workspace-manager.js';
 import type { WorkspaceManager, WorkspaceOpenInput } from '../../session/workspace-manager.js';
 import { UnknownRefError } from '../../session/snapshot-loader.js';
 import { collectProposalInbox } from '../../session/proposal-inbox.js';
 import { ConfigFileError } from '../../shared/config-load.js';
 import type { Logger } from '../../shared/log.js';
+import { handleActivityRequest } from './activity-routes.js';
 import { handleMermaidExport } from './mermaid-export.js';
 import { handleProposalRequest } from './proposal-routes.js';
 import { readJsonBody, sendJson } from './respond.js';
@@ -43,6 +45,7 @@ export interface RouteContext {
   readonly onOpenWindow?: (url: string, tabId: string) => boolean | Promise<boolean>;
   /** 只向绑定到该标签的 WS 客户端推送（`/api/journal` 写入后的 `journal` 帧）。 */
   readonly broadcastToTab?: (tabId: string, payload: unknown) => void;
+  readonly activityHub: ActivityHub;
 }
 
 /** web 产物位置只解析一次：每次请求都去 stat 三个目录没必要。 */
@@ -88,6 +91,10 @@ export async function handleRequest(
   // 拟修改方案自有 7 个端点，全部在独立模块里；这里只做前缀分发（2 行）。
   if (path === '/api/proposals' || path.startsWith('/api/proposals/')) {
     if (await handleProposalRequest(request, response, { manager })) return;
+  }
+
+  if (path === '/api/activity') {
+    if (await handleActivityRequest(request, response, { manager, activityHub: context.activityHub })) return;
   }
 
   if (method === 'GET' && path === '/api/workspace') {
