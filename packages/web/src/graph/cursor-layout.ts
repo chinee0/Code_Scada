@@ -18,6 +18,7 @@ export interface CursorViewport {
 export interface CursorLayoutInput {
   readonly leases: readonly ApiActivityLease[];
   readonly conflicts: readonly ApiActivityConflict[];
+  readonly showCrossWorktree?: boolean;
   /** 调用方用 `cy.getElementById(id).renderedBoundingBox()` 注入；节点不存在返回 null。 */
   readonly boxOf: (nodeId: string) => CursorBox | null;
   readonly viewport: CursorViewport;
@@ -26,6 +27,7 @@ export interface CursorPlacement {
   readonly sessionId: string; readonly actor: string; readonly kind: ApiActivityKind; readonly file: string;
   readonly fileBase: string; readonly phase: 'editing' | 'saved'; readonly tool: string | null;
   readonly targetNodeId: string | null; readonly folded: boolean; readonly conflict: boolean; readonly color: string;
+  readonly crossWorktree: boolean; readonly worktreeBranch: string | null; readonly worktreeConflict: boolean;
   readonly label: string; readonly x: number; readonly y: number; readonly visible: boolean; readonly offCanvas: boolean;
 }
 
@@ -66,20 +68,34 @@ function targetOf(lease: ApiActivityLease, boxOf: CursorLayoutInput['boxOf']): T
 
 function placementOf(
   lease: ApiActivityLease, conflict: boolean, targetNodeId: string | null, folded: boolean,
-  x: number, y: number, visible: boolean, offCanvas: boolean,
+  x: number, y: number, visible: boolean, offCanvas: boolean, worktreeConflict: boolean,
 ): CursorPlacement {
   const fileBase = baseName(lease.file);
+  const origin = lease.worktree ?? null;
+  const crossWorktree = origin !== null;
+  const worktreeBranch = origin === null ? null : (origin.branch !== null && origin.branch !== '' ? origin.branch : origin.name);
+  const baseLabel = folded ? `${lease.actor} · ${fileBase}` : lease.actor;
   return {
     sessionId: lease.sessionId, actor: lease.actor, kind: lease.kind, file: lease.file, fileBase,
     phase: lease.phase, tool: lease.tool, targetNodeId, folded, conflict,
+    crossWorktree, worktreeBranch, worktreeConflict,
     color: cursorColor(lease.sessionId, lease.kind, conflict),
-    label: folded ? `${lease.actor} · ${fileBase}` : lease.actor, x, y, visible, offCanvas,
+    label: crossWorktree ? `[${worktreeBranch}] ${baseLabel}` : baseLabel, x, y, visible, offCanvas,
   };
 }
 
 export function computeCursorPositions(input: CursorLayoutInput): CursorPlacement[] {
-  const conflictFiles = new Set(input.conflicts.map((conflict) => conflict.file));
-  const leases = [...input.leases].sort(compareSessions);
+  const showCrossWorktree = input.showCrossWorktree !== false;
+  const leases = [...input.leases]
+    .filter((lease) => showCrossWorktree || lease.worktree === undefined || lease.worktree === null)
+    .sort(compareSessions);
+  const conflicts = showCrossWorktree
+    ? input.conflicts
+    : input.conflicts.filter((conflict) => conflict.crossWorktree !== true);
+  const conflictFiles = new Set(conflicts.map((conflict) => conflict.file));
+  const worktreeConflictFiles = new Set(
+    conflicts.filter((conflict) => conflict.crossWorktree === true).map((conflict) => conflict.file),
+  );
   const groups = new Map<string, { box: CursorBox; members: { lease: ApiActivityLease; folded: boolean }[] }>();
   const offCanvas: ApiActivityLease[] = [];
   for (const lease of leases) {
@@ -100,12 +116,14 @@ export function computeCursorPositions(input: CursorLayoutInput): CursorPlacemen
         x >= -60 && y >= -40 && x <= input.viewport.width + 60 && y <= input.viewport.height + 40;
       bySession.set(member.lease.sessionId, placementOf(
         member.lease, conflict, targetNodeId, member.folded, x, y, visible, false,
+        worktreeConflictFiles.has(member.lease.file),
       ));
     });
   }
   for (const lease of offCanvas) {
     bySession.set(lease.sessionId, placementOf(
       lease, conflictFiles.has(lease.file), null, false, 0, 0, false, true,
+      worktreeConflictFiles.has(lease.file),
     ));
   }
   return leases

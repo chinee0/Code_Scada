@@ -202,3 +202,109 @@ describe('cursor-layout · 性能微基准', () => {
     expect(avgMs).toBeLessThan(0.1);
   });
 });
+
+describe('cursor-layout · 跨 Worktree 光标（v0.10-B）', () => {
+  const origin = {
+    name: 'wt-a',
+    branch: 'feat/a',
+    worktreeRoot: '/tmp/wt-a',
+    mappedRoot: '/tmp/wt-a/webapp',
+  };
+  const cross = lease({
+    sessionId: 'cross-a',
+    actor: 'agent-cross',
+    worktree: origin,
+  });
+
+  it('跨 worktree 租约：L2 精确贴文件且 L1 折叠；label 带 [feat/a] 前缀', () => {
+    const l2 = computeCursorPositions({
+      leases: [cross],
+      conflicts: [],
+      boxOf,
+      viewport: { width: 800, height: 600 },
+    });
+    expect(l2[0]).toMatchObject({
+      sessionId: 'cross-a',
+      crossWorktree: true,
+      worktreeBranch: 'feat/a',
+      worktreeConflict: false,
+      targetNodeId: 'file:src/ui/a.ts',
+      folded: false,
+      label: '[feat/a] agent-cross',
+    });
+    const l1 = computeCursorPositions({
+      leases: [cross],
+      conflicts: [],
+      boxOf: (nodeId) => (nodeId === 'layer:ui' ? BOXES['layer:ui'] ?? null : null),
+      viewport: { width: 800, height: 600 },
+    });
+    expect(l1[0]).toMatchObject({
+      targetNodeId: 'layer:ui',
+      folded: true,
+      label: '[feat/a] agent-cross · a.ts',
+    });
+  });
+
+  it('showCrossWorktree: false 过滤跨 worktree 租约，且不产出跨分支冲突', () => {
+    const local = lease({ sessionId: 'local-a', actor: 'agent-local' });
+    const conflict: ApiActivityConflict = {
+      file: 'src/ui/a.ts',
+      layer: 'ui',
+      sessionIds: ['cross-a', 'local-a'],
+      actors: ['agent-cross', 'agent-local'],
+      crossWorktree: true,
+    };
+    const hidden = computeCursorPositions({
+      leases: [cross, local],
+      conflicts: [conflict],
+      boxOf,
+      viewport: { width: 800, height: 600 },
+      showCrossWorktree: false,
+    });
+    expect(hidden.map((item) => item.sessionId)).toEqual(['local-a']);
+    expect(hidden[0]).toMatchObject({
+      crossWorktree: false,
+      worktreeBranch: null,
+      worktreeConflict: false,
+      conflict: false,
+      label: 'agent-local',
+    });
+    expect(
+      computeCursorPositions({
+        leases: [cross],
+        conflicts: [],
+        boxOf,
+        viewport: { width: 800, height: 600 },
+        showCrossWorktree: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it('crossWorktree: true 冲突映射到 worktreeConflict: true，保留普通 conflict 标记', () => {
+    const conflict: ApiActivityConflict = {
+      file: 'src/ui/a.ts',
+      layer: 'ui',
+      sessionIds: ['cross-a', 'local-a'],
+      actors: ['agent-cross', 'agent-local'],
+      crossWorktree: true,
+    };
+    const result = computeCursorPositions({
+      leases: [cross, lease({ sessionId: 'local-a', actor: 'agent-local' })],
+      conflicts: [conflict],
+      boxOf,
+      viewport: { width: 800, height: 600 },
+    });
+    expect(result).toHaveLength(2);
+    expect(result.find((item) => item.sessionId === 'cross-a')).toMatchObject({
+      conflict: true,
+      crossWorktree: true,
+      worktreeConflict: true,
+      color: '#ef4444',
+    });
+    expect(result.find((item) => item.sessionId === 'local-a')).toMatchObject({
+      conflict: true,
+      crossWorktree: false,
+      worktreeConflict: true,
+    });
+  });
+});

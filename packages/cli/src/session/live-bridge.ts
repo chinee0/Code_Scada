@@ -7,7 +7,7 @@
  */
 
 import type { ArchitectureProposal } from '@code-scada/core';
-import { isAbsolute } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 
 import {
   isPidAlive,
@@ -20,6 +20,7 @@ import type { JournalEntry } from '../drivers/store/journal.js';
 import type { Logger } from '../shared/log.js';
 import { discoverLiveServers, normalizeRoot } from './server-discovery.js';
 import type { ActivityConflict } from './activity-tracker.js';
+import { gitCommonDirOf } from './worktree-service.js';
 
 export type { ActiveServerKind, ActiveServerRecord, ActiveServerTab } from '../drivers/store/active-servers.js';
 export type { JournalEntry };
@@ -49,6 +50,12 @@ export async function pushActivityToLiveServers(
     const rootKey = normalizeRoot(root);
     const fileArg = payload['file'];
     const fileKey = typeof fileArg === 'string' && isAbsolute(fileArg) ? normalizeRoot(fileArg) : null;
+    const commonTarget =
+      typeof fileArg === 'string' && fileArg.trim() !== ''
+        ? (isAbsolute(fileArg) ? resolve(fileArg) : resolve(root, fileArg))
+        : root;
+    const commonDir = gitCommonDirOf(commonTarget);
+    const commonKey = commonDir === null ? null : normalizeRoot(commonDir);
     const urls: string[] = [];
     const seen = new Set<string>();
     for (const record of readActiveServers()) {
@@ -60,7 +67,12 @@ export async function pushActivityToLiveServers(
       const sameRoot = candidates.some(
         (candidate) => candidate === rootKey || (fileKey !== null && containsPath(candidate, fileKey)),
       );
-      if (!sameRoot) continue;
+      const sameWorktree =
+        commonKey !== null &&
+        (record.tabs ?? []).some(
+          (tab) => typeof tab.gitCommonDir === 'string' && normalizeRoot(tab.gitCommonDir) === commonKey,
+        );
+      if (!sameRoot && !sameWorktree) continue;
       const base = record.url.replace(/\/+$/, '');
       if (seen.has(base)) continue;
       seen.add(base);

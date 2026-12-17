@@ -9,7 +9,7 @@ import type {
   ApiState,
   ApiTabSummary,
 } from '../drivers/api-types';
-import type { ApiActivitySnapshot } from '../drivers/activity-types';
+import type { ApiActivitySnapshot, ApiTabActivitySummary } from '../drivers/activity-types';
 import type { ActivityStore } from './activity-store';
 import { resolveTabSelection } from './tab-selection';
 
@@ -71,7 +71,7 @@ export function useTabStream(options: TabStreamOptions): void {
             type?: string;
             tabId?: string | null;
             activeTabId?: string | null;
-            tabs?: ApiTabSummary[];
+            tabs?: ApiTabSummary[] | Readonly<Record<string, ApiTabActivitySummary>> | null;
             readonly?: boolean;
             state?: ApiState;
             entry?: ApiJournalEntry;
@@ -97,8 +97,17 @@ export function useTabStream(options: TabStreamOptions): void {
             setRefs(null);
             setJournal([]);
             activityStore.clear();
+            activityStore.applyTabSummaries({});
             setReady(true);
             setError(null);
+          }
+          if (payload.type === 'activity-summary') {
+            const summaries = payload.tabs;
+            activityStore.applyTabSummaries(
+              summaries !== undefined && summaries !== null && !Array.isArray(summaries)
+                ? summaries
+                : {},
+            );
           }
           if (payload.type === 'activity') {
             activityStore.applyFrame(payload.tabId ?? null, { leases: payload.leases ?? [], conflicts: payload.conflicts ?? [], recent: payload.recent ?? [] });

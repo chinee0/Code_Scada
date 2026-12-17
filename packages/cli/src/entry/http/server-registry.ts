@@ -18,6 +18,7 @@ import type {
 } from '../../session/live-bridge.js';
 import { normalizeRootKey } from '../../session/server-discovery.js';
 import type { WorkspaceManager } from '../../session/workspace-manager.js';
+import { gitCommonDirOf } from '../../session/worktree-service.js';
 import type { Logger } from '../../shared/log.js';
 
 export interface ServerRegistrationInput {
@@ -38,6 +39,7 @@ function tabsOf(manager: WorkspaceManager): ActiveServerTab[] {
     configPath: tab.configPath,
     scope: tab.scope,
     activeProposalId: tab.activeProposalId,
+    gitCommonDir: gitCommonDirOf(tab.root),
   }));
 }
 

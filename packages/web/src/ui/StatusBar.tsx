@@ -7,9 +7,11 @@ import type { HostBridge } from '../drivers/host-bridge';
 import type { Level } from '../drivers/level';
 import type { MermaidPanel } from '../session/useMermaidExport';
 import type { ActivityStore } from '../session/activity-store';
+import type { WorktreesPanel } from '../session/useWorktrees';
 import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
 import { ActivityToggle } from './ActivityToggle';
 import { MermaidPopover } from './MermaidPopover';
+import { WorktreePopover } from './WorktreePopover';
 import { WorkspaceQuickSwitch, workspaceLanguage } from './WorkspaceSwitcher';
 
 interface StatusBarProps {
@@ -24,6 +26,10 @@ interface StatusBarProps {
   readonly activityStore: ActivityStore;
   readonly showCursors: boolean;
   readonly onToggleCursors: () => void;
+  readonly showCrossWorktree: boolean;
+  readonly onToggleCrossWorktree: () => void;
+  readonly worktrees: WorktreesPanel;
+  readonly onFocusTab: (tabId: string) => void;
   /** 全局方案收件箱入口（打开时由会话钩子拉取 GET /api/inbox）。 */
   readonly inbox: { readonly open: boolean; readonly toggle: () => void };
   /** 只读观察：打开/切换项目与重置基线等写操作禁用。 */
@@ -63,6 +69,7 @@ export function StatusBar(props: StatusBarProps) {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const mmdRef = useRef<HTMLDivElement>(null);
+  const wtRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!switcherOpen) return undefined;
@@ -99,6 +106,24 @@ export function StatusBar(props: StatusBarProps) {
     };
   }, [mmd.open, mmd.close]);
 
+  useEffect(() => {
+    if (!props.worktrees.open) return undefined;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (wtRef.current !== null && !wtRef.current.contains(event.target as Node)) {
+        props.worktrees.close();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') props.worktrees.close();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [props.worktrees.open, props.worktrees.close]);
+
   const openWorkspace = async (
     input: WorkspaceOpenInput,
     mode: WorkspaceOpenMode,
@@ -133,6 +158,7 @@ export function StatusBar(props: StatusBarProps) {
           onClick={() => {
             setSwitcherOpen((value) => !value);
             mmd.close();
+            props.worktrees.close();
           }}
           title={readonly ? '只读观察模式：不能打开或切换项目' : '切换工作区（热切换，不会重启服务）'}
           aria-expanded={switcherOpen}
@@ -173,7 +199,12 @@ export function StatusBar(props: StatusBarProps) {
 
       <span className="spacer" />
 
-      <ActivityToggle store={props.activityStore} enabled={props.showCursors} onToggle={props.onToggleCursors} />
+      <ActivityToggle
+        store={props.activityStore}
+        enabled={props.showCursors}
+        onToggle={props.onToggleCursors}
+        showCrossWorktree={props.showCrossWorktree}
+      />
       <button
         type="button"
         className={view === 'all' ? 'active' : ''}
@@ -250,6 +281,7 @@ export function StatusBar(props: StatusBarProps) {
           onClick={() => {
             mmd.toggle();
             setSwitcherOpen(false);
+            props.worktrees.close();
           }}
           title="导出 Mermaid 结构图（四档粒度、可一键复制给审阅 AI）"
           aria-expanded={mmd.open}
@@ -258,6 +290,32 @@ export function StatusBar(props: StatusBarProps) {
         </button>
         {mmd.open ? <MermaidPopover panel={mmd} /> : null}
       </div>
+      {state.git.isRepository ? (
+        <div className="wt-anchor" ref={wtRef}>
+          <button
+            type="button"
+            className={`wt-trigger${props.worktrees.open ? ' open' : ''}`}
+            onClick={() => {
+              props.worktrees.toggle();
+              setSwitcherOpen(false);
+              mmd.close();
+            }}
+            title="Git Worktrees：查看兄弟工作树，一键继承 scope 与配置打开"
+            aria-expanded={props.worktrees.open}
+          >
+            Worktrees <span className="wt-caret">▾</span>
+          </button>
+          {props.worktrees.open ? (
+            <WorktreePopover
+              panel={props.worktrees}
+              readonly={readonly}
+              showCrossWorktree={props.showCrossWorktree}
+              onToggleCrossWorktree={props.onToggleCrossWorktree}
+              onFocusTab={props.onFocusTab}
+            />
+          ) : null}
+        </div>
+      ) : null}
       <button
         type="button"
         className="danger"

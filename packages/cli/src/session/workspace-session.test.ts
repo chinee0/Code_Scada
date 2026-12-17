@@ -457,3 +457,37 @@ describe('store · .gitignore 向上检查', () => {
     expect(warns[0]).toContain('.scada/');
   });
 });
+
+describe('watch · 仓外显式 --config 单文件热重载', () => {
+  it('原地改写 external-scada.yaml 触发 refresh；stopWatching 后不再触发', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'scada-extcfg-repo-'));
+    const configDir = mkdtempSync(join(tmpdir(), 'scada-extcfg-dir-'));
+    const externalConfig = join(configDir, 'external-scada.yaml');
+    mkdirSync(join(repo, 'src'), { recursive: true });
+    writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
+    writeFileSync(externalConfig, 'steadyState:\n  enabled: true\n  largeFileLoc: 400\n');
+    const runtime = WorkspaceRuntime.create({ root: repo, configPath: externalConfig, logger: silentLogger });
+    try {
+      expect(runtime.state.alerts.filter((alert) => alert.rule === 'largeFile')).toEqual([]);
+      runtime.startWatching();
+      writeFileSync(externalConfig, 'steadyState:\n  enabled: true\n  largeFileLoc: 1\n');
+      const deadline = Date.now() + 5000;
+      while (
+        runtime.state.alerts.filter((alert) => alert.rule === 'largeFile').length === 0 &&
+        Date.now() < deadline
+      ) {
+        await new Promise<void>((resolveWait) => setTimeout(resolveWait, 30));
+      }
+      expect(runtime.state.alerts.some((alert) => alert.rule === 'largeFile')).toBe(true);
+      runtime.stopWatching();
+      const alertsAfterStop = runtime.state.alerts;
+      writeFileSync(externalConfig, 'steadyState:\n  enabled: false\n');
+      await new Promise<void>((resolveWait) => setTimeout(resolveWait, 350));
+      expect(runtime.state.alerts).toEqual(alertsAfterStop);
+    } finally {
+      runtime.stopWatching();
+      rmSync(repo, { recursive: true, force: true });
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+});

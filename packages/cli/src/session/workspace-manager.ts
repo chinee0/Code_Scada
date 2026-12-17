@@ -110,6 +110,14 @@ export class WorkspaceManager {
     return this.slots.get(tabId)?.runtime ?? null;
   }
 
+  /** 只读取得标签规约；省略/null 取当前焦点，未知标签返回 null。 */
+  specFor(tabId?: string | null): NormalizedWorkspace | null {
+    if (tabId === undefined || tabId === null) {
+      return this.activeId === null ? null : (this.slots.get(this.activeId)?.spec ?? null);
+    }
+    return this.slots.get(tabId)?.spec ?? null;
+  }
+
   stateFor(tabId?: string | null): RuntimeState | null {
     return this.runtimeFor(tabId)?.state ?? null;
   }

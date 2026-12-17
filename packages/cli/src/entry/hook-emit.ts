@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /** 极薄 Hook（v0.9-A）：只依赖 node:fs/os/path/http，零外部依赖、不走重 CLI；异常/超时一律静默 exit 0。 */
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 export type HookPhase = 'editing' | 'saved' | 'idle';
 export interface HookEmitInput {
   readonly file: string;
@@ -25,18 +25,52 @@ function rootsOf(record: Record<string, unknown>): string[] {
   }
   return roots.filter((root) => root.trim() !== '');
 }
+/** 从文件所在目录向上找 `.git`，解析链接 worktree 的 commondir；全异常容错。 */
+export function findGitCommonDir(filePath: string): string | null {
+  try {
+    let dir = dirname(resolve(filePath));
+    for (let depth = 0; depth < 16; depth += 1) {
+      const dot = join(dir, '.git');
+      if (existsSync(dot)) {
+        const stats = statSync(dot);
+        if (stats.isDirectory()) return norm(dot);
+        if (!stats.isFile()) return null;
+        const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(dot, 'utf8'));
+        if (match === null) return null;
+        const gitDir = resolve(dir, (match[1] ?? '').trim());
+        const common = join(gitDir, 'commondir');
+        return existsSync(common) ? norm(resolve(gitDir, readFileSync(common, 'utf8').trim())) : norm(gitDir);
+      }
+      const parent = dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  } catch { /* 异常静默：发现失败等同未命中 */ }
+  return null;
+}
+function commonDirsOf(record: Record<string, unknown>): string[] {
+  const dirs: string[] = [];
+  const push = (value: unknown): void => { if (typeof value === 'string' && value.trim() !== '') dirs.push(norm(value)); };
+  push(record['gitCommonDir']);
+  for (const tab of Array.isArray(record['tabs']) ? record['tabs'] : []) {
+    if (tab !== null && typeof tab === 'object') push((tab as Record<string, unknown>)['gitCommonDir']);
+  }
+  return dirs;
+}
 function targetUrls(file: string, env: NodeJS.ProcessEnv): string[] {
   try {
     const parsed: unknown = JSON.parse(readFileSync(join(stateDir(env), 'active-servers.json'), 'utf8'));
     if (!Array.isArray(parsed)) return [];
     const urls = new Set<string>();
+    const fileCommonDir = findGitCommonDir(file);
     for (const item of parsed) {
       if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
       const record = item as Record<string, unknown>;
       if (record['readonly'] === true) continue;
       const url = record['url'];
       if (typeof url !== 'string' || !/^http:\/\//i.test(url)) continue;
-      if (!rootsOf(record).some((root) => inside(root, file))) continue;
+      const commonHit = fileCommonDir !== null && commonDirsOf(record).includes(fileCommonDir);
+      if (!rootsOf(record).some((root) => inside(root, file)) && !commonHit) continue;
       urls.add(url.replace(/\/+$/, ''));
     }
     return [...urls];

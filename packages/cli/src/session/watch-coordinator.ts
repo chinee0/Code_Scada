@@ -21,6 +21,8 @@ export function createWatchCoordinator(input: {
   readonly logger: Logger;
   readonly onChanges: (changes: ReadonlyMap<string, string | null>) => void;
   readonly onGitChange: () => void;
+  readonly configPath?: string | null;
+  readonly onConfigChange?: () => void;
 }): WatchCoordinator {
   let handle: WatcherHandle | null = null;
   return {
@@ -33,6 +35,8 @@ export function createWatchCoordinator(input: {
         onChanges: input.onChanges,
         // commit 不会改工作区里的任何源码，只能靠盯 .git 才能及时把基线推进到新 HEAD。
         onGitChange: input.onGitChange,
+        ...(input.configPath === undefined ? {} : { configPath: input.configPath }),
+        ...(input.onConfigChange === undefined ? {} : { onConfigChange: input.onConfigChange }),
       });
     },
     stop(): void {

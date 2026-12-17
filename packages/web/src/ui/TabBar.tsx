@@ -6,10 +6,11 @@
  * - 只读观察模式：不显示关闭按钮，切换只走本地查看（不发 focus 写请求）。
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import type { ApiTabSummary } from '../drivers/api-types';
 import { copyText } from '../drivers/clipboard';
+import type { ActivityStore } from '../session/activity-store';
 
 interface TabBarProps {
   readonly tabs: readonly ApiTabSummary[];
@@ -18,8 +19,30 @@ interface TabBarProps {
   readonly readonly: boolean;
   /** 当前标签的只读深链（含视图与激活方案）；无标签时为 null。 */
   readonly readonlyLink: string | null;
+  readonly activityStore: ActivityStore;
   readonly onSelect: (tabId: string) => void;
   readonly onClose: (tabId: string) => void;
+}
+
+/** 极薄叶子：只订阅全局摘要通道；仅本标签实干才亮，跨 worktree 影子不污染其它标签。 */
+function TabActivityDot({ store, tabId }: { readonly store: ActivityStore; readonly tabId: string }) {
+  const summaries = useSyncExternalStore(store.subscribeSummaries, store.getTabSummaries);
+  const summary = summaries[tabId];
+  if (summary === undefined) return null;
+  if (summary.localConflicts > 0) {
+    return (
+      <span
+        className="tab-activity-dot is-conflict"
+        title={`本工作区并发冲突 ${summary.localConflicts}`}
+      />
+    );
+  }
+  if (summary.localLeases > 0) {
+    return (
+      <span className="tab-activity-dot is-editing" title={`本工作区编辑中 ${summary.localLeases}`} />
+    );
+  }
+  return null;
 }
 
 export function TabBar({
@@ -28,6 +51,7 @@ export function TabBar({
   viewTabId,
   readonly,
   readonlyLink,
+  activityStore,
   onSelect,
   onClose,
 }: TabBarProps) {
@@ -63,6 +87,7 @@ export function TabBar({
               onClick={() => onSelect(tab.tabId)}
             >
               <span className="tab-label">{tab.label}</span>
+              <TabActivityDot store={activityStore} tabId={tab.tabId} />
               {tab.activeProposalId === null ? null : (
                 <span className="tab-proposal" title={`激活方案 ${tab.activeProposalId}`}>
                   ✦

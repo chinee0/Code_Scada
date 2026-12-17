@@ -23,6 +23,8 @@ export interface ActiveServerTab {
   readonly configPath: string | null;
   readonly scope: readonly string[];
   readonly activeProposalId: string | null;
+  /** Git 公共目录（v0.10-A）：跨 worktree 投送用；旧记录缺省为 undefined。 */
+  readonly gitCommonDir?: string | null;
 }
 
 export interface ActiveServerRecord {
@@ -77,6 +79,9 @@ function parseTab(value: unknown): ActiveServerTab | null {
     configPath: typeof r['configPath'] === 'string' ? r['configPath'] : null,
     scope: Array.isArray(scope) && scope.every((item) => typeof item === 'string') ? (scope as string[]) : [],
     activeProposalId: typeof r['activeProposalId'] === 'string' ? r['activeProposalId'] : null,
+    ...(typeof r['gitCommonDir'] === 'string'
+      ? { gitCommonDir: r['gitCommonDir'] }
+      : r['gitCommonDir'] === null ? { gitCommonDir: null } : {}),
   };
 }
 

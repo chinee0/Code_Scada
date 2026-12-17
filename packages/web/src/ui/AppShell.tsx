@@ -22,6 +22,7 @@ import { useScadaSession } from '../session/useScadaSession';
 import type { WorkspaceOpenInput, WorkspaceOpenMode } from '../session/useScadaSession';
 import { useTabViewState, tabViewOf } from '../session/useTabViewState';
 import { useVersionCompare } from '../session/useVersionCompare';
+import { useWorktrees } from '../session/useWorktrees';
 import { Canvas } from './Canvas';
 import { CanvasOverlay } from './CanvasOverlay';
 import { DrawerDock } from './DrawerDock';
@@ -37,6 +38,7 @@ export function App() {
   const nav = useNavigation();
   const [tabError, setTabError] = useState<string | null>(null);
   const [showCursors, setShowCursors] = useState(true);
+  const [showCrossWorktree, setShowCrossWorktree] = useState(true);
 
   const compareHook = useVersionCompare({
     state: session.state,
@@ -78,6 +80,12 @@ export function App() {
     }
     return result;
   };
+  const worktrees = useWorktrees({
+    tabId: session.viewTabId,
+    localRoot: session.state?.localRoot ?? null,
+    head: session.state?.git.head ?? null,
+    onOpenWorkspace: handleOpenWorkspace,
+  });
   const inbox = useInbox({
     onOpenItem: (item, mode) =>
       handleOpenWorkspace(
@@ -232,6 +240,7 @@ export function App() {
         viewTabId={session.viewTabId}
         readonly={session.readonly}
         readonlyLink={readonlyLink}
+        activityStore={session.activityStore}
         onSelect={handleSelectTab}
         onClose={handleCloseTab}
       />
@@ -258,6 +267,10 @@ export function App() {
         activityStore={session.activityStore}
         showCursors={showCursors}
         onToggleCursors={() => setShowCursors((value) => !value)}
+        showCrossWorktree={showCrossWorktree}
+        onToggleCrossWorktree={() => setShowCrossWorktree((value) => !value)}
+        worktrees={worktrees}
+        onFocusTab={handleSelectTab}
         inbox={{ open: inbox.open, toggle: inbox.toggle }}
         level={nav.level}
         onlyChanged={nav.onlyChanged}
@@ -291,6 +304,7 @@ export function App() {
             onBackground={() => nav.setSelectedId(null)}
             activityStore={session.activityStore}
             showCursors={showCursors}
+            showCrossWorktree={showCrossWorktree}
           />
           <CanvasOverlay
             nav={nav}

@@ -13,6 +13,11 @@ import { isAbsolute, relative, resolve } from 'node:path';
 export type ActivityKind = 'agent' | 'human' | 'local';
 export type ActivityPhase = 'editing' | 'saved' | 'idle';
 
+/** 跨 worktree 影子租约的来源（仅投影到兄弟标签时携带）。 */
+export interface ActivityWorktreeOrigin {
+  readonly name: string; readonly branch: string | null; readonly worktreeRoot: string; readonly mappedRoot: string;
+}
+
 export interface ActivityInput {
   readonly sessionId: string;
   readonly actor: string;
@@ -23,6 +28,7 @@ export interface ActivityInput {
   readonly tool?: string | null;
   /** 租约有效时长（ms）；editing 默认 25000，saved 默认 6000，上限 60000。 */
   readonly ttlMs?: number;
+  readonly worktree?: ActivityWorktreeOrigin | null;
 }
 
 export interface ActivityLease {
@@ -35,6 +41,7 @@ export interface ActivityLease {
   readonly tool: string | null;
   readonly updatedAtMs: number;
   readonly expiresAtMs: number;
+  readonly worktree?: ActivityWorktreeOrigin | null;
 }
 
 export interface ActivityConflict {
@@ -42,6 +49,7 @@ export interface ActivityConflict {
   readonly layer: string | null;
   readonly sessionIds: readonly string[];
   readonly actors: readonly string[];
+  readonly crossWorktree?: boolean;
 }
 
 export interface ActivityEvent {
@@ -93,6 +101,11 @@ function isKind(value: string): value is ActivityKind {
   return value === 'agent' || value === 'human' || value === 'local';
 }
 
+function normalizeKey(path: string): string {
+  const normalized = resolve(path).replace(/\\/g, '/').replace(/\/+$/, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
 export class ActivityTracker {
   private readonly root: string;
   private readonly layerOf: ((file: string) => string | null) | undefined;
@@ -121,6 +134,7 @@ export class ActivityTracker {
     if (!isKind(input.kind)) throw new Error(`非法 kind: ${String(input.kind)}`);
     const file = this.relativize(input.file);
     if (file === null) throw new Error(`路径越出仓库根: ${input.file}`);
+    const worktree = input.worktree ?? null;
 
     const nowMs = Date.now();
     this.pruneExpired(nowMs);
@@ -133,10 +147,11 @@ export class ActivityTracker {
       file,
       phase: eventPhase,
     });
-    if (input.kind !== 'local') this.recentlyClaimed.set(file, nowMs);
+    if (!worktree && input.kind !== 'local') this.recentlyClaimed.set(file, nowMs);
 
     if (input.phase === 'idle') {
-      this.leases.delete(input.sessionId);
+      const existing = this.leases.get(input.sessionId);
+      if (worktree === null || (existing?.worktree != null && normalizeKey(existing.worktree.worktreeRoot) === normalizeKey(worktree.worktreeRoot))) this.leases.delete(input.sessionId);
     } else {
       const ttlMs = this.ttlFor(input);
       this.leases.set(input.sessionId, {
@@ -149,6 +164,7 @@ export class ActivityTracker {
         tool: input.tool ?? null,
         updatedAtMs: nowMs,
         expiresAtMs: nowMs + ttlMs,
+        ...(worktree === null ? {} : { worktree }),
       });
       this.enforceSessionLimit();
     }
@@ -170,7 +186,7 @@ export class ActivityTracker {
       if (file === null) continue;
       let claimed = false;
       for (const lease of this.leases.values()) {
-        if (lease.kind !== 'local' && lease.file === file) {
+        if (lease.kind !== 'local' && !lease.worktree && lease.file === file) {
           claimed = true;
           break;
         }
@@ -220,7 +236,8 @@ export class ActivityTracker {
       const sessionIds = [...new Set(group.map((lease) => lease.sessionId))].sort(compareText);
       if (sessionIds.length < 2) continue;
       const actors = [...new Set(group.map((lease) => lease.actor))].sort(compareText);
-      conflicts.push({ file, layer: group[0]?.layer ?? null, sessionIds, actors });
+      const workspaceCount = new Set(group.map((lease) => (lease.worktree ? normalizeKey(lease.worktree.worktreeRoot) : '__local__'))).size;
+      conflicts.push({ file, layer: group[0]?.layer ?? null, sessionIds, actors, ...(workspaceCount >= 2 ? { crossWorktree: true } : {}) });
     }
     conflicts.sort((a, b) => compareText(a.file, b.file));
     return {

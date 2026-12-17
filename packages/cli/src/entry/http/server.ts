@@ -102,6 +102,9 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
       }
     }
   };
+  const unsubscribeSummary = activityHub.onSummary((tabs) => {
+    broadcast({ type: 'activity-summary', tabs });
+  });
   const makeContext = (): RouteContext => ({
     manager,
     logger,
@@ -137,6 +140,10 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
       if (snapshot.leases.length > 0 || snapshot.recent.length > 0) {
         sendTo(socket, { type: 'activity', tabId: targetTab, ...snapshot });
       }
+    }
+    const summaries = activityHub.tabSummaries();
+    if (Object.values(summaries).some((summary) => summary.leases > 0)) {
+      sendTo(socket, { type: 'activity-summary', tabs: summaries });
     }
   });
 
@@ -208,6 +215,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     async close(): Promise<void> {
       unsubscribe();
       unsubscribeActivity();
+      unsubscribeSummary();
       activityHub.dispose();
       if (cleanupRegistration !== null) {
         cleanupRegistration();

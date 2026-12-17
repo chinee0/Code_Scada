@@ -16,6 +16,7 @@ import { WorkspaceSwitchError } from '../../session/workspace-manager.js';
 import type { WorkspaceManager, WorkspaceOpenInput } from '../../session/workspace-manager.js';
 import { UnknownRefError } from '../../session/snapshot-loader.js';
 import { collectProposalInbox } from '../../session/proposal-inbox.js';
+import { listWorktreesForTab } from '../../session/worktree-service.js';
 import { ConfigFileError } from '../../shared/config-load.js';
 import type { Logger } from '../../shared/log.js';
 import { handleActivityRequest } from './activity-routes.js';
@@ -33,6 +34,13 @@ const EMPTY_REFS = {
   refs: [],
   commits: [],
   githubUrl: null,
+} as const;
+
+const EMPTY_WORKTREES = {
+  isRepository: false,
+  currentWorktreeRoot: null,
+  subpath: '',
+  worktrees: [],
 } as const;
 
 export interface RouteContext {
@@ -183,6 +191,17 @@ export async function handleRequest(
       return;
     }
     sendJson(response, 200, resolved.runtime.gitRefs());
+    return;
+  }
+
+  if (method === 'GET' && path === '/api/git/worktrees') {
+    const resolved = resolveTabRuntime(manager, url, response);
+    if (!resolved.ok) return;
+    if (resolved.runtime === null || resolved.tabId === null) {
+      sendJson(response, 200, EMPTY_WORKTREES);
+      return;
+    }
+    sendJson(response, 200, listWorktreesForTab(manager, context.activityHub, resolved.tabId));
     return;
   }
 

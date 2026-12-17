@@ -21,6 +21,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['packages/*/src/**/*.test.ts'],
+    // 避免 58 个含真实 git/node 子进程的测试文件在 Windows 下满核争抢，导致基准与 5s 超时抖动。
+    maxWorkers: 4,
     // Step 0 的验收标准是"空跑通过"：某个包还没有测试文件时不应判红。
     passWithNoTests: true,
   },

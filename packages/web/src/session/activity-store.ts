@@ -5,7 +5,9 @@
  */
 
 import { EMPTY_ACTIVITY } from '../drivers/activity-types';
-import type { ApiActivitySnapshot } from '../drivers/activity-types';
+import type { ApiActivitySnapshot, ApiTabActivitySummary } from '../drivers/activity-types';
+
+const EMPTY_TAB_SUMMARIES: Readonly<Record<string, ApiTabActivitySummary>> = Object.freeze({});
 
 function isEmpty(snapshot: ApiActivitySnapshot): boolean {
   return (
@@ -21,6 +23,9 @@ export class ActivityStore {
   private serialized = JSON.stringify(EMPTY_ACTIVITY);
   private hasLiveFrame = false;
   private readonly listeners = new Set<() => void>();
+  private tabSummaries: Readonly<Record<string, ApiTabActivitySummary>> = EMPTY_TAB_SUMMARIES;
+  private tabSummariesSerialized = '{}';
+  private readonly summaryListeners = new Set<() => void>();
 
   readonly getSnapshot = (): ApiActivitySnapshot => this.snapshot;
 
@@ -29,6 +34,30 @@ export class ActivityStore {
     return () => {
       this.listeners.delete(listener);
     };
+  };
+
+  /** 独立多标签摘要通道：单标签 activity 快照与全局 activity-summary 互不触发。 */
+  readonly getTabSummaries = (): Readonly<Record<string, ApiTabActivitySummary>> => this.tabSummaries;
+
+  readonly subscribeSummaries = (listener: () => void): (() => void) => {
+    this.summaryListeners.add(listener);
+    return () => {
+      this.summaryListeners.delete(listener);
+    };
+  };
+
+  readonly applyTabSummaries = (tabs: Readonly<Record<string, ApiTabActivitySummary>>): void => {
+    const serialized = JSON.stringify(tabs);
+    if (serialized === this.tabSummariesSerialized) return;
+    this.tabSummaries = serialized === '{}' ? EMPTY_TAB_SUMMARIES : tabs;
+    this.tabSummariesSerialized = serialized;
+    for (const listener of [...this.summaryListeners]) {
+      try {
+        listener();
+      } catch {
+        // 单个摘要订阅者异常不能打断其它订阅者。
+      }
+    }
   };
 
   /** 切换标签：立刻丢弃旧标签快照，防止标签 1 的光标残留在标签 2。 */

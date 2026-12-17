@@ -288,6 +288,7 @@ export class WorkspaceRuntime {
       root: this.root,
       sampling: this.sampling,
       logger: this.logger,
+      configPath: this.configPath, onConfigChange: () => { this.refresh(); },
       onChanges: (changes) => {
         const state = this.applyChanges(changes);
         this.logger.info(`[watch] ${state.delta.summary}`);

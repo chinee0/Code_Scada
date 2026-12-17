@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#three-hard-guarantees)
-[![Tests](https://img.shields.io/badge/Tests-584%20passing-22c55e)](#development)
+[![Tests](https://img.shields.io/badge/Tests-602%20passing-22c55e)](#development)
 
 **English** · [简体中文](./README.zh-CN.md)
 
@@ -18,7 +18,7 @@
 
 <img src="./docs/assets/overview-l1.png" alt="Code SCADA L1 Architecture Overview" width="100%" />
 
-<sub><em>Code SCADA monitoring its own 4-package, 14-layer unidirectional architecture (<code>162 files</code>, <code>14 layers</code>, <code>0 red alerts</code>, <code>0 amber alerts</code>) with ELK orthogonal obstacle-avoidance routing.</em></sub>
+<sub><em>Code SCADA monitoring its own 4-package, 14-layer unidirectional architecture (<code>166 files</code>, <code>14 layers</code>, <code>0 red alerts</code>, <code>0 amber alerts</code>) with ELK orthogonal obstacle-avoidance routing.</em></sub>
 
 </div>
 
@@ -71,6 +71,8 @@ Code SCADA integrates three capabilities into one live console: **readable visua
 - **Global Proposal Inbox & Restart Recovery (v0.8)**: `GET /api/inbox` aggregates every saved proposal across workspace metadata and currently open tabs—including Agent worktrees that never entered `recent`—grouped by workspace with active/saved state, open tab id, ops counts, and progress only for already-open runtimes (unopened workspaces are never cold-scanned). The inbox drawer supports keyword filtering, one-click new-tab/new-window side-by-side review, and read-only-safe focus switching. Desktop launches persist `desktop-session.json` (never written by exit cleanup) and restore the last tab group with each tab's `activeProposalId` and L1/L2/all view on restart; reopening a workspace with `restoreLastProposal: true` restores its last active proposal and view.
 - **Live Collaboration Cursors & Write-Conflict Detection (v0.9)**: A Figma-style GPU-composited overlay shows who is editing what in real time. Each Agent session or human edit holds a unique primary cursor lease; cursors pin to file blocks in L2/Panorama and automatically fold to layer blocks in L1 with an `actor · filename` pill. Concurrent writes to the same file trigger a red `⚡ 冲突` badge and update the top-bar `ActivityToggle` count. Strict performance guardrails keep the overlay on GPU `translate3d` / `opacity` composition: pure in-memory, zero disk writes, on-demand single timers (0 timers / 0 cursor DOM / 0 `cy` viewport listeners / 0 rAF when idle or off), 100 ms trailing-edge frame coalescing, and 0 `AppShell`/`Canvas` re-renders alongside 0 ELK Worker relayouts for both `pan/zoom` and activity frames.
 - **Three-Channel Zero-Intrusion Activity Ingest & Watcher Complement Attribution (v0.9)**: The ultra-thin zero-dependency Hook `code-scada-hook` calls `dist/entry/hook-emit.js` directly (only four Node built-in modules; supports CLI flags and generic stdin JSON hook payloads; filters read tools; `code-scada activity --print-hook` prints a ready-to-paste command; errors and the 150 ms hard timeout stay silent with exit 0). The other channels are CLI `code-scada activity` and the seventh MCP tool `report_activity`. Local disk writes not claimed by an Agent or human are attributed by the Watcher to `本地/人工` (Local/Human) outside the 3 s short attribution window; batches of more than 5 files in one change set are suppressed as a write storm.
+- **Git Worktree Native Collaboration (v0.10)**: Discovers every sibling Worktree of the current repository using pure `node:fs` (zero `git` child processes; the read-only Git command allowlist is never loosened). The top-bar **`Worktrees ▾`** menu fetches on demand and lists every sibling Worktree and branch; one click opens it in a new tab or new window, automatically maps monorepo subdirectories, and inherits the current tab's `scope` / `configPath` / `tsconfigPath` / `projectType` / `pythonPaths` (in-repo configs rebase to the target Worktree, while shared configs outside the repo stay untouched). The server registry records `gitCommonDir`, so `code-scada-hook` / CLI / MCP activity can reach the main canvas without opening the sibling tab first: the main canvas projects isolated subpath leases as dashed `[branch]`-prefixed cursors (new files are auto-assigned to their layer instead of disappearing, and the projection can be toggled in `Worktrees ▾`) and lights **`⚡ 跨分支冲突`** when the same file is edited in two Worktrees (or in a sibling Worktree and a local save on main). `TabBar` leaf-subscribes to the independent lightweight summary channel (`0 AppShell/Canvas re-renders`) and lights cyan/red breathing dots only for each tab's own local work—cross-branch shadows never light the wrong tab.
+- **Explicit `--config` File Hot Reload (v0.10)**: When an explicit config file lives outside the repository—or uses a custom filename—the watcher observes its containing directory (not the inode) and debounces editor atomic-rename saves, then automatically refreshes alerts and layer projections without reopening the workspace.
 
 ---
 
@@ -84,7 +86,7 @@ Drilling into `cli-entry` organizes files into clean directory blocks (`(层根)
 
 ### Full Monorepo Panorama (`Layer > Subdirectory > File`)
 
-Two-level nested compound layout across all 4 packages, 14 layers, and 162 source files of Code SCADA itself, with orthogonal obstacle-avoidance bus routing:
+Two-level nested compound layout across all 4 packages, 14 layers, and 166 source files of Code SCADA itself, with orthogonal obstacle-avoidance bus routing:
 
 <img src="./docs/assets/panorama-all.png" alt="Code SCADA Full Monorepo Panorama" width="100%" />
 
@@ -311,6 +313,11 @@ python:
 - Python imports inside functions/methods are `deferred: true`: they **do** trigger cross-layer red alerts, but are excluded from cycle detection unless `rules.deferredCycles: true`.
 - Sentinel layers (`_unlayered`, `_root`) are always excluded from `layerCycle` checks so partial layer definitions in large mixed repositories never produce false layer cycles.
 
+### Multi-Worktree Set-and-Forget Configuration
+
+- Keep an independent `scada.yaml` in each Worktree root; layer rules then follow that branch, and `Worktrees ▾` rebases in-repo config paths to the target Worktree automatically.
+- If you do not want to commit that local config, add it to `.git/info/exclude` — it takes effect locally without changing `.gitignore` or committing anything. A single shared config file outside the repository is also fully supported: v0.10 watches that explicit `--config` file and automatically hot-reloads alerts and layer projections, including atomic rename saves.
+
 ---
 
 ## Agent Telemetry & MCP Integration
@@ -526,6 +533,7 @@ All data endpoints accept `?tab=<id>` to address a specific workspace tab; omitt
 | `POST` | `/api/tabs/:tabId/view` | Persist a tab's view: `{ view: "L1"\|"L2"\|"all", layer: string\|null }` (L2 requires a layer) → `200 { tab, tabs }`; invalid `400`, unknown tab `404`, read-only `403` |
 | `GET` | `/api/inbox` | Global Proposal Inbox `{ items, workspaceCount }` across workspace metadata and open tabs (including Agent worktrees not in `recent`); items carry workspace/spec fields, `proposalId`, `title`, `actor`, `updatedAt`, op `counts`, `status: active\|saved`, `openTabId`, and runtime `progress` (or `null` for unopened workspaces) |
 | `GET` | `/api/git/refs` | Branches, tags, latest 30 commits, and parsed GitHub HTTPS URL (`null` if non-GitHub) |
+| `GET` | `/api/git/worktrees?tab=<id>` | On-demand Worktree list for the tab: `{ isRepository, currentWorktreeRoot, subpath, worktrees }`; each entry includes `name`, `worktreeRoot`, `mappedRoot`, `exists`, `branch`, `isMain`, `isCurrent`, `openTabId`, `activeLeases`, `conflicts`, and the complete `inheritedSpec`. Read-only mode is allowed |
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | In-memory structural diff; `includeGraph=1` attaches head-side `snapshot` / `projection` / `alerts` |
 | `GET` | `/api/journal` | List recorded intent + structural delta entries from `journal.jsonl` |
 | `POST` | `/api/journal` | Report `{ feature, measures, notes?, actor? }`; server binds current `StructuralDelta` (`201`) |
@@ -542,7 +550,7 @@ All data endpoints accept `?tab=<id>` to address a specific workspace tab; omitt
 | `GET` | `/api/proposals/:id/progress` | Plan vs. Reality landing progress (`landed` / `pending` / `unplanned`) |
 | `POST` | `/api/baseline/reset` | Reset the live workspace baseline to the current snapshot |
 | `GET` | `/api/health` | Health probe (`{ ok, readonly, tabCount }`) |
-| `WS` | `/ws` and `/ws?tab=<id>` | Sends a `tabs` frame (`activeTabId`, `tabs`, `readonly`) then `state` or `empty` for the viewed tab, followed by live updates. `/ws` without `tab` follows the focused tab; a bound tab filters `state`/`journal` frames to that tab, while `tabs` frames broadcast to everyone. `activity` frames (`{ type: "activity", tabId, leases, conflicts, recent }`) are pushed to bound/focused connections; an `empty` frame clears activity. If a bound tab is closed the server keeps the binding and only pushes `tabs`; clients fall back to `activeTabId` |
+| `WS` | `/ws` and `/ws?tab=<id>` | Sends a `tabs` frame (`activeTabId`, `tabs`, `readonly`) then `state` or `empty` for the viewed tab, followed by live updates. `/ws` without `tab` follows the focused tab; a bound tab filters `state`/`journal` frames to that tab, while `tabs` frames broadcast to everyone. `activity` frames (`{ type: "activity", tabId, leases, conflicts, recent }`) are pushed to bound/focused connections; an `empty` frame clears activity. A lightweight `activity-summary` frame (`{ type: "activity-summary", tabs: { [tabId]: { leases, localLeases, crossWorktreeLeases, conflicts, localConflicts, crossWorktreeConflicts } } }`) broadcasts per-tab counts to all clients; newly connected clients receive the current summary when any tab holds leases, and an `empty` frame also clears summaries. If a bound tab is closed the server keeps the binding and only pushes `tabs`; clients fall back to `activeTabId` |
 
 ---
 
@@ -575,7 +583,8 @@ Runtime state lives in a user-level state directory (`%LOCALAPPDATA%/code-scada/
 ## Roadmap & Non-Goals
 
 ### Status & Roadmap
-- **v0.9 (Current)**: **Live Collaboration Cursors, Write-Conflict Detection & Zero-Dependency Hook** — pure in-memory activity lease kernel (`ActivityTracker` + `ActivityHub`), three zero-intrusion ingest channels (`code-scada-hook` direct to `dist/entry/hook-emit.js`, CLI `code-scada activity`, MCP `report_activity`), Watcher complement attribution (`本地/人工` outside the 3 s attribution window, >5-file storm suppression), GPU-composited cursor overlay with L1 layer folding / L2 file pinning and red `⚡ 冲突` badges, top-bar `ActivityToggle`, and strict ISA-101 zero-noise performance guardrails (0 disk writes, 0 idle DOM/listeners/rAF, 100 ms trailing-edge coalescing, 0 React re-renders and 0 ELK relayouts on activity/pan/zoom). Verified by 56 test files / 584 tests and 0 red / 0 amber architecture self-scan alerts.
+- **v0.10 (Current)**: **Git Worktree Native Collaboration & External Config Hot Reload** — pure `node:fs` sibling Worktree discovery (zero `git` subprocess, read-only Git allowlist unchanged), on-demand `Worktrees ▾` switcher with monorepo subpath mapping and `scope/configPath/tsconfigPath/projectType/pythonPaths` inheritance, `gitCommonDir`-routed hook/CLI/MCP projection of dashed `[branch]` cross-Worktree cursors and `⚡ 跨分支冲突` alerts, local-only `TabBar` breathing dots on an independent summary channel (0 `AppShell`/`Canvas` re-renders), and directory-watched explicit `--config` hot reload compatible with atomic saves. Verified by 58 test files / 602 tests and 0 red / 0 amber architecture self-scan alerts.
+- **v0.9 (Completed)**: **Live Collaboration Cursors, Write-Conflict Detection & Zero-Dependency Hook** — pure in-memory activity lease kernel (`ActivityTracker` + `ActivityHub`), three zero-intrusion ingest channels (`code-scada-hook` direct to `dist/entry/hook-emit.js`, CLI `code-scada activity`, MCP `report_activity`), Watcher complement attribution (`本地/人工` outside the 3 s attribution window, >5-file storm suppression), GPU-composited cursor overlay with L1 layer folding / L2 file pinning and red `⚡ 冲突` badges, top-bar `ActivityToggle`, and strict ISA-101 zero-noise performance guardrails (0 disk writes, 0 idle DOM/listeners/rAF, 100 ms trailing-edge coalescing, 0 React re-renders and 0 ELK relayouts on activity/pan/zoom). Its activity kernel and Hook remain the foundation for the v0.10 collaboration layer.
 - **v0.8 (Completed)**: **Multi-Tab Workspaces, Native Multi-Window & Session Isolation** — one server hosts up to 8 independently-previewed tabs (`/api/tabs*`, all endpoints `?tab=`, `/ws?tab=` per-tab isolation), worktree/branch/config-disambiguated labels, native second `BrowserWindow` on `openWindow:true`, MCP `open_workspace` session isolation with `recordRecent:false` default and `propose_changes` / `clear_proposal` `target="session"` defaults, explicit delivery to `tab:<id>` / `new_tab` / `new_window` / `standalone`. **Read-Only Observer & HTTP Deep Links** — `code-scada open --independent [--port 0|<n>] [--readonly]`, `propose --deliver none|new-tab|new-window|independent[:port]`, self-contained `propose --json` `context`, hard read-only `403` guard, one-click copy of `/?tab=...&readonly=1&view=...&layer=...&proposal=...`. **Global Proposal Inbox & Restart Recovery** — `GET /api/inbox` across workspaces/Agent worktrees with active/saved status, open tab id, progress, one-click new-tab/new-window review; desktop tab-group persistence with per-tab `activeProposalId` and L1/L2/all view restore (`desktop-session.json` never cleared by exit cleanup).
 - **v0.7 (Completed)**: **Proposal Overlay & What-If Dry-Run** — six declarative atomic operations, in-memory virtual snapshot + full `AlertEngine` re-run (cross-layer violations, new cycles, cleared alerts), patch self-check warnings, ISA-101 dashed plan overlays (with solid red winning over any plan styling), Plan vs. Reality landing progress, JSON paste-import, and CLI/HTTP/MCP entrypoints (`propose`, `/api/proposals*`, `propose_changes` / `clear_proposal`). **Deterministic Mermaid export** — four granularities (`impact` / `L1` / `L2` / `all`), byte-reproducible output, generated IDs and escaped labels, `%%` architecture/alert header, `linkStyle` exactness, and a top-bar `MMD ▾` preview with token estimation and one-click fenced copy. Plus **`code-scada state`** (one-shot read-only snapshot with `alertsByRule` + `diagnostics`) and **MCP dynamic workspace switching** (`open_workspace`, zero-scan empty start, `pythonPaths`-aware reopening).
 - **v0.6 (Completed)**: TypeScript AST + Python 3.12 static AST via lazily loaded Tree-sitter WASM; `--lang` / `--python-path`; `pyproject.toml` / `pyrightconfig.json` / PEP 420 `src/` source-root discovery; `TYPE_CHECKING` and deferred-import semantics; Python-aware Git history diffing with cache isolation; thin Electron desktop shell with welcome picker, recent projects, and top-bar workspace hot switching.
@@ -595,7 +604,7 @@ Runtime state lives in a user-level state directory (`%LOCALAPPDATA%/code-scada/
 pnpm install
 pnpm build       # Builds core, web (Vite + clean check), cli, desktop; copies web dist into cli/dist/web
 pnpm typecheck   # Type-checks all 4 packages including *.test.ts / *.test.tsx
-pnpm test        # Runs Vitest suite (56 files / 584 tests passing)
+pnpm test        # Runs Vitest suite (58 files / 602 tests passing)
 pnpm desktop     # Launches the Electron desktop shell
 pnpm desktop:dev # Builds everything, then launches the desktop shell
 ```

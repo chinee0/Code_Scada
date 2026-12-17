@@ -2,7 +2,7 @@
 
 import { appendTabParam } from '../drivers/api-url';
 import { EMPTY_ACTIVITY } from '../drivers/activity-types';
-import type { ApiActivitySnapshot } from '../drivers/activity-types';
+import type { ApiActivitySnapshot, ApiWorktreeList } from '../drivers/activity-types';
 import type {
   ApiJournalEntry,
   ApiRefs,
@@ -103,6 +103,10 @@ export async function loadTabActivity(tabId: string): Promise<ApiActivitySnapsho
   } catch {
     return EMPTY_ACTIVITY;
   }
+}
+
+export async function loadTabWorktrees(tabId: string | null): Promise<ApiWorktreeList> {
+  return fetchJson<ApiWorktreeList>(appendTabParam('/api/git/worktrees', tabId));
 }
 
 export function requestNewTab(

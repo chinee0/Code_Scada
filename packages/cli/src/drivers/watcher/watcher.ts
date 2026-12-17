@@ -11,7 +11,7 @@
 
 import { existsSync, readFileSync, watch } from 'node:fs';
 import type { FSWatcher } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 import { findGitDir } from '../git/repo.js';
 import type { Logger } from '../../shared/log.js';
@@ -29,6 +29,10 @@ export interface WatcherOptions {
    * 不传就不监听 `.git`，省一个 inotify/watch 句柄。
    */
   readonly onGitChange?: () => void;
+  /** 显式 `--config` 绝对化路径；目录监听，兼容仓外 / 自定义文件名与原子重命名保存。 */
+  readonly configPath?: string | null;
+  /** 配置文件落盘后的刷新回调（与源码批次分开，绝不进入 diskChangeListeners）。 */
+  readonly onConfigChange?: () => void;
 }
 
 export interface WatcherHandle {
@@ -126,6 +130,40 @@ export function startWatcher(options: WatcherOptions): WatcherHandle {
     }
   }
 
+  // 显式配置文件：盯目录而非文件本身，Windows / macOS 的原子重命名保存不会丢监听。
+  let configWatcher: FSWatcher | null = null;
+  let configTimer: ReturnType<typeof setTimeout> | null = null;
+  const configPath = options.configPath;
+  const onConfigChange = options.onConfigChange;
+  if (typeof configPath === 'string' && configPath.trim() !== '' && onConfigChange !== undefined) {
+    const absoluteConfig = resolve(configPath);
+    const configName = basename(absoluteConfig);
+    try {
+      configWatcher = watch(dirname(absoluteConfig), { recursive: false }, (_event, filename) => {
+        if (closed) return;
+        if (filename !== null) {
+          const changed = basename(String(filename));
+          const same = process.platform === 'win32'
+            ? changed.toLowerCase() === configName.toLowerCase()
+            : changed === configName;
+          if (!same) return;
+        }
+        if (configTimer !== null) clearTimeout(configTimer);
+        configTimer = setTimeout(() => {
+          configTimer = null;
+          if (!closed) onConfigChange();
+        }, 120);
+      });
+      configWatcher.on('error', (error: Error) => {
+        logger.warn(`配置文件目录监听异常（${absoluteConfig}）：${error.message}`);
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.warn(`配置文件目录监听不可用（${absoluteConfig}）：${message}`);
+      configWatcher = null;
+    }
+  }
+
   return {
     get degraded(): boolean {
       return degraded;
@@ -134,8 +172,10 @@ export function startWatcher(options: WatcherOptions): WatcherHandle {
       closed = true;
       if (timer !== null) clearTimeout(timer);
       if (gitTimer !== null) clearTimeout(gitTimer);
+      if (configTimer !== null) clearTimeout(configTimer);
       watcher.close();
       gitWatcher?.close();
+      configWatcher?.close();
     },
   };
 }

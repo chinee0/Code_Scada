@@ -32,6 +32,7 @@ interface CanvasProps {
   readonly onBackground: () => void;
   readonly activityStore: ActivityStore;
   readonly showCursors: boolean;
+  readonly showCrossWorktree?: boolean;
 }
 
 
@@ -102,7 +103,7 @@ function applyFocus(cy: Core, id: string | null): void {
   });
 }
 
-export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground, activityStore, showCursors }: CanvasProps) {
+export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground, activityStore, showCursors, showCrossWorktree = true }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const workerRef = useRef<Worker | null>(null);
@@ -353,6 +354,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
         registerLayoutSync={registerLayoutSync}
         registerViewportSync={registerViewportSync}
         enabled={showCursors}
+        showCrossWorktree={showCrossWorktree}
       />
     </>
   );

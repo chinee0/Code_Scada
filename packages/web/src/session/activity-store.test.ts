@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { EMPTY_ACTIVITY } from '../drivers/activity-types';
-import type { ApiActivitySnapshot } from '../drivers/activity-types';
+import type { ApiActivitySnapshot, ApiTabActivitySummary } from '../drivers/activity-types';
 import { ActivityStore } from './activity-store';
 
 function snapshot(sessionId: string, file: string): ApiActivitySnapshot {
@@ -72,6 +72,71 @@ describe('ActivityStore · 多标签隔离', () => {
     const second = snapshot('s1', 'src/b.ts');
     store.applyFrame(null, second);
     expect(store.getSnapshot()).toBe(second);
+  });
+});
+
+describe('ActivityStore · 多标签摘要独立通道（v0.10-B）', () => {
+  const summary = (leases: number): ApiTabActivitySummary => ({
+    leases,
+    localLeases: leases,
+    crossWorktreeLeases: 0,
+    conflicts: 0,
+    localConflicts: 0,
+    crossWorktreeConflicts: 0,
+  });
+
+  it('applyTabSummaries 按内容去重，且摘要与单标签快照订阅互不触发', () => {
+    const store = new ActivityStore();
+    store.setTab('tab-a');
+    let snapshotCalls = 0;
+    let summaryCalls = 0;
+    const offSnapshot = store.subscribe(() => {
+      snapshotCalls += 1;
+    });
+    const offSummary = store.subscribeSummaries(() => {
+      summaryCalls += 1;
+    });
+
+    const first = { 'tab-a': summary(1), 'tab-b': summary(0) };
+    store.applyTabSummaries(first);
+    expect(summaryCalls).toBe(1);
+    expect(snapshotCalls).toBe(0);
+    expect(store.getTabSummaries()).toEqual(first);
+
+    store.applyTabSummaries({ 'tab-a': summary(1), 'tab-b': summary(0) });
+    expect(summaryCalls).toBe(1);
+
+    store.applyFrame('tab-a', snapshot('s1', 'src/a.ts'));
+    expect(snapshotCalls).toBe(1);
+    expect(summaryCalls).toBe(1);
+
+    store.applyTabSummaries({ 'tab-a': summary(2), 'tab-b': summary(0) });
+    expect(summaryCalls).toBe(2);
+    expect(snapshotCalls).toBe(1);
+    expect(store.getSnapshot().leases).toHaveLength(1);
+    offSnapshot();
+    offSummary();
+  });
+
+  it('applyTabSummaries({}) 清空旧摘要；重复空映射 0 通知且不惊动单标签快照', () => {
+    const store = new ActivityStore();
+    const calls: number[] = [];
+    let snapshotCalls = 0;
+    const offSummary = store.subscribeSummaries(() => {
+      calls.push(Object.keys(store.getTabSummaries()).length);
+    });
+    const offSnapshot = store.subscribe(() => {
+      snapshotCalls += 1;
+    });
+    store.applyTabSummaries({ 'tab-a': summary(1), 'tab-b': summary(2) });
+    expect(Object.keys(store.getTabSummaries())).toEqual(['tab-a', 'tab-b']);
+    store.applyTabSummaries({});
+    expect(store.getTabSummaries()).toEqual({});
+    store.applyTabSummaries({});
+    expect(calls).toEqual([2, 0]);
+    expect(snapshotCalls).toBe(0);
+    offSnapshot();
+    offSummary();
   });
 });
 
