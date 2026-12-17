@@ -12,7 +12,7 @@
 
 [English](./README.md) · **简体中文**
 
-[快速开始](#快速开始) · [实机效果图](#实机效果图) · [CLI 命令](#cli-命令) · [`scada.yaml` 配置](#配置scadayaml可选) · [Agent 与 MCP 上报](#agent-与-mcp-上报接口) · [HTTP / WS 接口](#http--websocket-接口)
+[快速开始](#快速开始) · [实机效果图](#实机效果图) · [CLI 命令](#cli-命令) · [`scada.yaml` 配置](#配置scadayaml可选) · [Agent 与 MCP 上报](#agent-与-mcp-上报接口) · [实时协作光标与 Hook 挂载](#实时协作光标与-hook-挂载) · [HTTP / WS 接口](#http--websocket-接口)
 
 <br />
 
@@ -364,6 +364,148 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 | `export_mermaid` | 返回确定性 `.mmd` 文本：`level`、`layer?`、`direction?`、`includeTypeOnly?`、`includeExternal?`、`includeHeader?`、`maxNodes?`、`proposal?`（`active` / `none` / 方案 id）。 |
 | `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`actor?`、`summary?`、`ops`、`mode?: replace\|merge`、`activate?`、`target?: session\|new_tab\|new_window\|standalone\|tab:<id>`，默认 `session` 即不抢占桌面）；返回预演 `alertsRaised` / `alertsCleared` / `cyclesAdded`、补丁 `warnings`、落地 `progress`、`activeProposalId`、`context` 与 `delivery`。显式指定 target 才投送。 |
 | `clear_proposal` | 退出预演；带 `{ id, delete: true }` 时连同方案文件一起删除。`target?` 默认 `session`（只清理本会话）；显式 `target="tab:<id>"` 才同步清理指定桌面标签。 |
+
+---
+
+## 实时协作光标与 Hook 挂载
+
+实时协作光标是纯内存叠加层（零磁盘写入），由两类信号驱动：
+
+| 信号来源 | 行为语义 | 画面表现 |
+|---|---|---|
+| **主动上报（Hook / 原生插件 / MCP `report_activity` / CLI `activity`）** | 每个会话持唯一主光标租约；写前 `editing`（默认 TTL 25s）、写后 `saved`（默认 TTL 6s）、结束 `idle` 立即清空；显式 `ttlMs` 上限 60s。 | 彩色光标 + 会话 / Agent 名。多会话同时写同一文件自动变红并显示 `⚡ 冲突`，顶栏同步更新冲突计数。 |
+| **Watcher 零配置补集归因** | 无需挂 Hook：当前打开标签的采样源码落盘瞬间显示 8 秒绿色 `本地/人工` 光标；3s 内已被 Agent / 人工认领或单批 >5 文件（写入风暴抑制）自动跳过。 | 无需任何宿主接入即可看到绿色 `本地/人工` 光标。 |
+
+- **画布行为**：L1 自动折叠贴到所属层块并显示 `actor · filename`；L2 / 全景精准贴到文件块。Agent 按 `sessionId` 稳定分配 6 色之一，人工 / 本地为绿色，同文件并发写为红色并带 `⚡ 冲突`。
+- **顶栏开关**：`光标`（`ActivityToggle`）一键开关整个叠加层（关闭显示 `光标关`；活跃显示 `编辑中 N` / `编辑中 N · ⚡ 冲突 M`）。关闭或空闲时保持 **0 光标 DOM / 0 `pan/zoom/resize` 视口监听 / 0 rAF / 0 定时器**。
+- **1 行实测命令**：先用 `pnpm desktop` 或 `code-scada dev` 打开目标仓库并确保 `code-scada-hook` 已在 PATH（见下文），再执行：
+
+```bash
+code-scada-hook --phase editing --file /path/to/your-repo/src/app.ts --session demo-1 --actor "Agent-A"
+```
+
+换 `--session demo-2 --actor "Agent-B"` 对同一文件再跑一次即可看到红色冲突徽标。
+
+### 如何挂载到各类 Agent 宿主
+
+通用前提：先执行 `pnpm --filter @code-scada/cli link --global` 一次，把 `code-scada` 与 `code-scada-hook` 注册进 PATH；或执行 `code-scada activity --print-hook --root /path/to/your-repo` 一键打印直连 `dist/entry/hook-emit.js` 的绝对路径命令（零外部依赖，绕过重 CLI）。Hook 支持 `--file`、`--phase editing|saved|idle`、`--session`、`--actor`、`--kind agent|human`、`--root`、`--tool`、`--ttl`、`--timeout`（默认 150ms 硬超时）；异常、非法输入或匹配不到服务时一律静默 `exit 0`。
+
+#### ① Claude Code / 兼容 Claude Code Hook 协议宿主（`settings.json` / `hooks.json`）
+
+加入 `PreToolUse` + `PostToolUse` 两条命令。`code-scada-hook` 从 stdin 读取通用 Hook JSON，按 `/(edit|write|patch|create|replace|str_replace|multiedit)/i` 自动过滤读工具，并把 `Pre*` 映射为 `editing`、`Post*` 映射为 `saved`。未全局 link CLI 时，把 `code-scada-hook` 换成 `node /path/to/Code_Scada/packages/cli/dist/entry/hook-emit.js`。
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### ② Gemini CLI（`~/.gemini/settings.json`）
+
+用 `BeforeTool` / `AfterTool` 调用 `code-scada-hook`，`matcher` 按宿主中的写文件工具名调整（如 `write_file|replace|edit_file`）。Hook 会把 `Before*` 映射为 `editing`、`After*` 映射为 `saved`，并自动过滤读工具。
+
+```json
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "write_file|replace|edit_file",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "write_file|replace|edit_file",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### ③ DeepSeek Harness / DSH（推荐：原生零子进程 Cordis 插件）
+
+DSH 原生支持在 profile 的 `cordis.patch.yml` 中用相对路径挂载极薄 `.mjs` 插件：`tools/pre-execute` 里同步返回 `next()`（0ms 阻塞）并以 fire-and-forget 上报 `editing`，`tools/result` 成功后上报 `saved`，`agent/turn-stopping` 自动上报 `idle` 清光标；插件在进程内懒加载 `emitActivityOnce`，不启动任何子进程。把 `code-scada-cursor.mjs` 放在 `cordis.patch.yml` 同目录，并把 `/path/to/Code_Scada` 换成源码仓绝对路径（若工具传入工作区相对路径，请把 `root` 调到已打开仓库根）：
+
+```js
+import { pathToFileURL } from 'node:url';
+const WRITE = /(edit|write|patch|create|replace|str_replace|multiedit)/i;
+const KEYS = ['file_path', 'filePath', 'path', 'Path', 'TargetFile', 'target_file'];
+const pending = new Map();
+let hook;
+const load = () => (hook ??= import(pathToFileURL('/path/to/Code_Scada/packages/cli/dist/entry/hook-emit.js').href).then((m) => m.emitActivityOnce));
+const fileOf = (args) => KEYS.map((key) => args?.[key]).find((value) => typeof value === 'string' && value.trim()) ?? null;
+const send = (phase, file, agent, tool) => {
+  if (!file) return;
+  void load().then((emit) => emit({
+    file, phase, sessionId: `dsh:${agent?.id ?? 'unknown'}`, actor: 'DSH', kind: 'agent',
+    root: process.cwd(), ...(tool ? { tool } : {}),
+  })).catch(() => {});
+};
+export const inject = ['tools'];
+export function apply(ctx) {
+  ctx.on('tools/pre-execute', (exec, next) => {
+    const file = WRITE.test(exec.name) ? fileOf(exec.arguments) : null;
+    if (file) {
+      const id = String(exec.agent?.id ?? 'unknown');
+      if (!pending.has(id)) pending.set(id, new Set());
+      pending.get(id).add(file);
+      send('editing', file, exec.agent, exec.name);
+    }
+    return next();
+  });
+  ctx.on('tools/result', (exec, result) => {
+    const file = result.isError || !WRITE.test(exec.name) ? null : fileOf(exec.arguments);
+    if (file) send('saved', file, exec.agent, exec.name);
+  });
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    const id = String(agent?.id ?? 'unknown');
+    for (const file of pending.get(id) ?? []) send('idle', file, agent);
+    pending.delete(id);
+  });
+}
+```
+
+```yaml
+- insert:
+    - id: code-scada-cursor
+      name: ./code-scada-cursor.mjs
+```
+
+若已安装 `@deepseek-ai/dsh-hooks-claude-code`，也可直接复用 ① 的 `hooks.json`。
+
+#### ④ 任意脚本 / MCP 客户端
+
+- **显式 CLI 参数**：`code-scada-hook --phase editing|saved|idle --file <FILE> --session <ID> --actor <NAME> --root <DIR>`（另支持 `--kind agent|human`、`--tool <NAME>`、`--ttl <MS>`、`--timeout <MS>`）。
+- **MCP 工具**：直接调用第 7 个工具 `report_activity`（参数 `{ file, phase?, actor?, ttlMs?, tool? }`）；已运行的旧 MCP 会话需重启一次以加载该工具。
+
+### 看不到光标时的 4 步排查清单
+
+1. **目录与标签匹配**：Code SCADA 桌面端 / dev 必须已打开 Agent 正在修改的**同一个目录或 git worktree**；未打开的 worktree 会被安全静默忽略。
+2. **`--scope` 边界**：若标签开了 `--scope`，只有 `scope` 内的文件节点才在画布中（Watcher 也会过滤 `scope` 外文件）。
+3. **宿主 Hook / MCP 是否生效**：不挂 Hook 时只在文件真正落盘后闪现 8 秒绿色 `本地/人工` 光标（且单批 >5 文件会触发风暴抑制）；挂完 Hook 或升级 v0.9 后需重载 / 重启对应宿主或 MCP 进程。
+4. **顶栏开关与只读模式**：确认顶栏 `光标` 按钮未关闭，且目标服务不是 `--readonly` 只读实例（只读实例 `POST /api/activity` 返回 `403`）。
 
 ---
 

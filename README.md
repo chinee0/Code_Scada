@@ -12,7 +12,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-[Quick Start](#quick-start) · [Visual Showcase](#visual-showcase) · [CLI](#cli-commands) · [`scada.yaml`](#configuration-scadayaml) · [Agent & MCP](#agent-telemetry--mcp-integration) · [HTTP / WS API](#http--websocket-api)
+[Quick Start](#quick-start) · [Visual Showcase](#visual-showcase) · [CLI](#cli-commands) · [`scada.yaml`](#configuration-scadayaml) · [Agent & MCP](#agent-telemetry--mcp-integration) · [Live Cursors & Hooks](#live-editing-cursors--hook-setup) · [HTTP / WS API](#http--websocket-api)
 
 <br />
 
@@ -365,6 +365,148 @@ Seven standard tools:
 | `export_mermaid` | Returns deterministic `.mmd` text: `level`, `layer?`, `direction?`, `includeTypeOnly?`, `includeExternal?`, `includeHeader?`, `maxNodes?`, `proposal?` (`active` / `none` / id). |
 | `propose_changes` | Saves a proposal and dry-runs it immediately (`id?`, `title`, `actor?`, `summary?`, `ops`, `mode?: replace\|merge`, `activate?`, `target?: session\|new_tab\|new_window\|standalone\|tab:<id>`, default `session` = no desktop preemption); returns simulated `alertsRaised` / `alertsCleared` / `cyclesAdded`, patch `warnings`, landing `progress`, `activeProposalId`, `context`, and `delivery`. Explicit targets only deliver when requested. |
 | `clear_proposal` | Exits the preview; with `{ id, delete: true }` also deletes the stored proposal. `target?` defaults to `session` (only this session); explicit `target="tab:<id>"` also clears the specified desktop tab. |
+
+---
+
+## Live Editing Cursors & Hook Setup
+
+Live cursors are a pure in-memory overlay (zero disk writes) driven by two signal sources:
+
+| Signal source | Semantics | What you see |
+|---|---|---|
+| **Active reports** (Hook / native plugin / MCP `report_activity` / CLI `activity`) | One primary lease per session; pre-write `editing` (default TTL 25 s), post-write `saved` (default TTL 6 s), `idle` clears immediately; explicit `ttlMs` is capped at 60 s. | Colored cursor + session/Agent label. Two sessions writing the same file turn red with `⚡ 冲突` and update the top-bar conflict count. |
+| **Watcher complement attribution** (zero config) | No Hook required: when a sampled source file in the currently open tab lands on disk, show a green `本地/人工` (Local/Human) cursor for 8 s. Skipped if an Agent or human claimed the file within the last 3 s, or if one batch touches more than 5 files (write-storm suppression). | Green `本地/人工` cursor without any host integration. |
+
+- **Canvas behavior**: L1 folds each cursor onto its layer block with the pill `actor · filename`; L2 and Panorama pin it to the exact file block. Agent colors are assigned deterministically from `sessionId` across six colors, human/local is green, and concurrent writes to one file are red plus `⚡ 冲突`.
+- **Top-bar switch**: `光标` (`ActivityToggle`) toggles the whole overlay (`光标关` when off; `编辑中 N` / `编辑中 N · ⚡ 冲突 M` while active). When off or idle, the overlay holds **0 cursor DOM / 0 `pan/zoom/resize` viewport listeners / 0 rAF / 0 timers**.
+- **One-line live check**: with `pnpm desktop` or `code-scada dev` already open on the repo (and `code-scada-hook` on PATH, see below), run:
+
+```bash
+code-scada-hook --phase editing --file /path/to/your-repo/src/app.ts --session demo-1 --actor "Agent-A"
+```
+
+Run it again with `--session demo-2 --actor "Agent-B"` on the same file to trigger the red conflict badge.
+
+### Mount Hooks in Agent Hosts
+
+Prerequisite: run `pnpm --filter @code-scada/cli link --global` once to expose both `code-scada` and `code-scada-hook` on PATH, or use `code-scada activity --print-hook --root /path/to/your-repo` to print an absolute command that invokes `dist/entry/hook-emit.js` directly (zero external dependencies, bypasses the heavy CLI). The hook accepts `--file`, `--phase editing|saved|idle`, `--session`, `--actor`, `--kind agent|human`, `--root`, `--tool`, `--ttl`, and `--timeout` (default hard timeout 150 ms); errors, bad input, and missing servers stay silent with exit 0.
+
+#### ① Claude Code / Claude-Code-Protocol Hosts (`settings.json` / `hooks.json`)
+
+Add `PreToolUse` and `PostToolUse` commands. `code-scada-hook` reads the generic hook JSON from stdin, filters non-write tools via `/(edit|write|patch|create|replace|str_replace|multiedit)/i`, and maps `Pre*` → `editing`, `Post*` → `saved`. If you did not link the CLI globally, replace `code-scada-hook` with `node /path/to/Code_Scada/packages/cli/dist/entry/hook-emit.js`.
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### ② Gemini CLI (`~/.gemini/settings.json`)
+
+Use `BeforeTool` / `AfterTool` to call `code-scada-hook`, adjusting `matcher` to your write-tool names (for example `write_file|replace|edit_file`). The hook maps `Before*` → `editing`, `After*` → `saved`, and filters read tools via the write-name regex.
+
+```json
+{
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "write_file|replace|edit_file",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "write_file|replace|edit_file",
+        "hooks": [
+          { "type": "command", "command": "code-scada-hook" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### ③ DeepSeek Harness / DSH (Recommended: Native Zero-Subprocess Cordis Plugin)
+
+DSH mounts a thin `.mjs` plugin by relative path in the profile's `cordis.patch.yml`. The plugin registers `tools/pre-execute` (fire-and-forget reports `editing`, then synchronously returns `next()` — 0 ms blocking), `tools/result` (reports `saved` on success), and `agent/turn-stopping` (reports `idle` to clear the cursor). It lazily imports `emitActivityOnce` in-process and never starts a subprocess. Place `code-scada-cursor.mjs` beside `cordis.patch.yml` and replace `/path/to/Code_Scada` with your checkout path (adjust `root` if your tools send workspace-relative paths):
+
+```js
+import { pathToFileURL } from 'node:url';
+const WRITE = /(edit|write|patch|create|replace|str_replace|multiedit)/i;
+const KEYS = ['file_path', 'filePath', 'path', 'Path', 'TargetFile', 'target_file'];
+const pending = new Map();
+let hook;
+const load = () => (hook ??= import(pathToFileURL('/path/to/Code_Scada/packages/cli/dist/entry/hook-emit.js').href).then((m) => m.emitActivityOnce));
+const fileOf = (args) => KEYS.map((key) => args?.[key]).find((value) => typeof value === 'string' && value.trim()) ?? null;
+const send = (phase, file, agent, tool) => {
+  if (!file) return;
+  void load().then((emit) => emit({
+    file, phase, sessionId: `dsh:${agent?.id ?? 'unknown'}`, actor: 'DSH', kind: 'agent',
+    root: process.cwd(), ...(tool ? { tool } : {}),
+  })).catch(() => {});
+};
+export const inject = ['tools'];
+export function apply(ctx) {
+  ctx.on('tools/pre-execute', (exec, next) => {
+    const file = WRITE.test(exec.name) ? fileOf(exec.arguments) : null;
+    if (file) {
+      const id = String(exec.agent?.id ?? 'unknown');
+      if (!pending.has(id)) pending.set(id, new Set());
+      pending.get(id).add(file);
+      send('editing', file, exec.agent, exec.name);
+    }
+    return next();
+  });
+  ctx.on('tools/result', (exec, result) => {
+    const file = result.isError || !WRITE.test(exec.name) ? null : fileOf(exec.arguments);
+    if (file) send('saved', file, exec.agent, exec.name);
+  });
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    const id = String(agent?.id ?? 'unknown');
+    for (const file of pending.get(id) ?? []) send('idle', file, agent);
+    pending.delete(id);
+  });
+}
+```
+
+```yaml
+- insert:
+    - id: code-scada-cursor
+      name: ./code-scada-cursor.mjs
+```
+
+If `@deepseek-ai/dsh-hooks-claude-code` is already installed, you can also reuse the `hooks.json` from ① directly.
+
+#### ④ Any Script or MCP Client
+
+- **Explicit CLI flags**: `code-scada-hook --phase editing|saved|idle --file <FILE> --session <ID> --actor <NAME> --root <DIR>` (plus optional `--kind agent|human`, `--tool <NAME>`, `--ttl <MS>`, `--timeout <MS>`).
+- **MCP tool**: call the seventh MCP tool `report_activity` with `{ file, phase?, actor?, ttlMs?, tool? }`. An already-running MCP process must be restarted once to load the v0.9 tool.
+
+### No Cursor? Four-Step Checklist
+
+1. **Directory and tab match**: Code SCADA desktop/dev must have the same directory or git worktree open that the Agent is editing; unopened worktrees are safely ignored.
+2. **`--scope` boundary**: if the tab runs with `--scope`, only file nodes inside the scope are on the canvas (Watcher also filters out-of-scope files).
+3. **Host hook or MCP active**: without a Hook, only a real disk write flashes the green `本地/人工` cursor for 8 s (and a batch of more than 5 files is storm-suppressed); after adding a Hook or upgrading to v0.9, reload or restart the corresponding host app or MCP process.
+4. **Top-bar switch and read-only mode**: make sure the top-bar `光标` button is on, and that the target service is not a `--readonly` instance (read-only instances return `403` for `POST /api/activity`).
 
 ---
 
