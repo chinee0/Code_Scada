@@ -5,6 +5,7 @@ import { EMPTY_ACTIVITY } from '../drivers/activity-types';
 import type { ApiActivitySnapshot, ApiWorktreeList } from '../drivers/activity-types';
 import type {
   ApiJournalEntry,
+  ApiRecentWorkspace,
   ApiRefs,
   ApiState,
   ApiTabSummary,
@@ -135,6 +136,22 @@ export function requestOpenCurrent(
 
 export async function requestFocusTab(tabId: string): Promise<void> {
   await fetch(`/api/tabs/${encodeURIComponent(tabId)}/focus`, { method: 'POST' });
+}
+
+export async function requestRemoveRecent(root: string): Promise<readonly ApiRecentWorkspace[]> {
+  const body = await fetchJson<{ readonly recent: readonly ApiRecentWorkspace[] }>(
+    `/api/workspace/recent?root=${encodeURIComponent(root)}`,
+    { method: 'DELETE' },
+  );
+  return body.recent;
+}
+
+export async function requestClearRecent(): Promise<readonly ApiRecentWorkspace[]> {
+  const body = await fetchJson<{ readonly recent: readonly ApiRecentWorkspace[] }>(
+    '/api/workspace/recent?all=1',
+    { method: 'DELETE' },
+  );
+  return body.recent;
 }
 
 export async function requestCloseTab(

@@ -9,12 +9,13 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Logger } from '../shared/log.js';
-import { readRecentWorkspaces, recordRecentWorkspace } from '../drivers/store/recent-workspaces.js';
+import { clearRecentWorkspaces, readRecentWorkspaces, recordRecentWorkspace, removeRecentWorkspace } from '../drivers/store/recent-workspaces.js';
 import { writeWorkspaceMeta } from '../drivers/store/workspace-meta.js';
 import type { WorkspaceViewState } from '../drivers/store/workspace-meta.js';
 import { createRuntime } from './runtime-factory.js';
 import { WorkspaceRuntime } from './workspace-session.js';
 import type { RuntimeState } from './workspace-session.js';
+import { branchOf } from './worktree-service.js';
 import {
   TabNotFoundError,
   WorkspaceSwitchError,
@@ -36,6 +37,8 @@ export { workspaceIdOf } from '../drivers/store/workspace-meta.js';
 export type { ManagerEvent, TabSummary, WorkspaceManagerOptions, WorkspaceOpenInput } from './workspace-spec.js';
 export type { ProjectType, RecentWorkspace, WorkspaceSpec } from '../drivers/store/recent-workspaces.js';
 export type { WorkspaceViewState } from '../drivers/store/workspace-meta.js';
+
+export type EnrichedRecentWorkspace = RecentWorkspace & { readonly branch: string | null };
 
 /** ponytail: 标签上限固定 8 个；超出直接拒绝。真要更多改这里加 LRU 淘汰即可。 */
 const MAX_TABS = 8;
@@ -96,8 +99,18 @@ export class WorkspaceManager {
     return this.current?.state ?? null;
   }
 
-  recent(): RecentWorkspace[] {
-    return readRecentWorkspaces();
+  recent(): EnrichedRecentWorkspace[] {
+    return readRecentWorkspaces().map((item) => ({ ...item, branch: branchOf(item.root) }));
+  }
+
+  removeRecent(root: string): EnrichedRecentWorkspace[] {
+    removeRecentWorkspace(root);
+    return this.recent();
+  }
+
+  clearRecent(): EnrichedRecentWorkspace[] {
+    clearRecentWorkspaces();
+    return this.recent();
   }
 
   tabs(): TabSummary[] {

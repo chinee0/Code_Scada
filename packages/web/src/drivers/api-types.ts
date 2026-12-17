@@ -37,6 +37,7 @@ export interface ApiWorkspaceSpec {
 export interface ApiRecentWorkspace extends ApiWorkspaceSpec {
   readonly name: string;
   readonly openedAt: string;
+  readonly branch?: string | null;
 }
 
 /** 服务端多标签宿主中的一个标签（`GET /api/tabs`、`/api/workspace`）。 */

@@ -29,6 +29,9 @@ interface WorkspaceFormProps {
   readonly bridge: HostBridge;
   readonly workspace: ApiWorkspaceInfo | null;
   readonly onOpen: (input: WorkspaceOpenInput, mode: WorkspaceOpenMode) => Promise<OpenResult>;
+  readonly readonly?: boolean | undefined;
+  readonly onRemoveRecent?: ((root: string) => void) | undefined;
+  readonly onClearRecent?: (() => void) | undefined;
 }
 
 interface TypeOption {
@@ -90,11 +93,7 @@ export function workspaceLanguage(state: ApiState, active: ApiWorkspaceSpec | nu
   return py > ts ? 'PY' : 'TS';
 }
 
-export function WorkspaceWelcome({
-  bridge,
-  workspace,
-  onOpen,
-}: Omit<WorkspaceFormProps, 'variant'>) {
+export function WorkspaceWelcome(props: Omit<WorkspaceFormProps, 'variant'>) {
   return (
     <div className="welcome">
       <section className="welcome-card" aria-label="选择项目">
@@ -102,26 +101,22 @@ export function WorkspaceWelcome({
           <h1>Code SCADA</h1>
           <p>选择项目目录与类型</p>
         </header>
-        <WorkspaceForm variant="welcome" bridge={bridge} workspace={workspace} onOpen={onOpen} />
+        <WorkspaceForm variant="welcome" {...props} />
       </section>
     </div>
   );
 }
 
-export function WorkspaceQuickSwitch({
-  bridge,
-  workspace,
-  onOpen,
-}: Omit<WorkspaceFormProps, 'variant'>) {
+export function WorkspaceQuickSwitch(props: Omit<WorkspaceFormProps, 'variant'>) {
   return (
     <div className="workspace-popover" role="dialog" aria-label="切换项目">
       <div className="ws-popover-title">切换项目</div>
-      <WorkspaceForm variant="compact" bridge={bridge} workspace={workspace} onOpen={onOpen} />
+      <WorkspaceForm variant="compact" {...props} />
     </div>
   );
 }
 
-function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProps) {
+function WorkspaceForm({ variant, bridge, workspace, onOpen, readonly, onRemoveRecent, onClearRecent }: WorkspaceFormProps) {
   const compact = variant === 'compact';
   const active = workspace?.active ?? null;
   const [root, setRoot] = useState(active?.root ?? '');
@@ -347,8 +342,11 @@ function WorkspaceForm({ variant, bridge, workspace, onOpen }: WorkspaceFormProp
         recent={recent}
         compact={compact}
         busy={busy}
+        readonly={readonly === true}
         badgeOf={workspaceBadge}
         onReopen={(item, mode) => reopenRecent(item, mode)}
+        onRemoveRecent={onRemoveRecent}
+        onClearRecent={onClearRecent}
       />
     </form>
   );

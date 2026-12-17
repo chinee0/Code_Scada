@@ -6,7 +6,7 @@
  * 读侧对缺失、损坏、半截字段一律容错为空，绝不让一份缓存文件挡住启动。
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { stateRoot } from './scada-dir.js';
@@ -34,6 +34,41 @@ const PROJECT_TYPES: ReadonlySet<string> = new Set(['auto', 'ts', 'python', 'mix
 
 export function recentWorkspacesFile(): string {
   return join(stateRoot(), 'recent-workspaces.json');
+}
+
+function isBusyRename(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === 'EPERM' || code === 'EBUSY';
+}
+
+/** 临时文件 + rename 落盘；Windows 占用导致 EPERM/EBUSY 时回退直写并清理 tmp。 */
+function writeRecentWorkspaces(next: RecentWorkspace[]): RecentWorkspace[] {
+  const file = recentWorkspacesFile();
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const payload = `${JSON.stringify(next, null, 2)}\n`;
+  mkdirSync(dirname(file), { recursive: true });
+  try {
+    writeFileSync(temp, payload, 'utf8');
+    try {
+      renameSync(temp, file);
+    } catch (error) {
+      if (!isBusyRename(error)) throw error;
+      writeFileSync(file, payload, 'utf8');
+      try {
+        unlinkSync(temp);
+      } catch {
+        // 临时文件清理尽力而为，不影响已经成功写出的清单。
+      }
+    }
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      // 清理失败不掩盖真实的写盘异常。
+    }
+    throw error;
+  }
+  return next;
 }
 
 /** 路径归一：绝对化 + Windows 折小写，用于去重而不是用于显示。 */
@@ -130,8 +165,18 @@ export function recordRecentWorkspace(spec: WorkspaceSpec): RecentWorkspace[] {
   );
   const next = [entry, ...rest].slice(0, MAX_RECENT);
 
-  const file = recentWorkspacesFile();
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
-  return next;
+  return writeRecentWorkspaces(next);
+}
+
+/** 按既有归一化口径移除单条并落盘；返回剩余清单。 */
+export function removeRecentWorkspace(root: string): RecentWorkspace[] {
+  const normalized = normalizeRoot(root);
+  return writeRecentWorkspaces(
+    readRecentWorkspaces().filter((item) => normalizeRoot(item.root) !== normalized),
+  );
+}
+
+/** 清空最近项目清单并落盘（写入空数组 `[]`）。 */
+export function clearRecentWorkspaces(): RecentWorkspace[] {
+  return writeRecentWorkspaces([]);
 }

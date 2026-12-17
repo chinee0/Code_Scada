@@ -116,6 +116,20 @@ export async function handleRequest(
     return;
   }
 
+  if (method === 'DELETE' && path === '/api/workspace/recent') {
+    if (url.searchParams.get('all') === '1') {
+      sendJson(response, 200, { recent: manager.clearRecent() });
+      return;
+    }
+    const root = url.searchParams.get('root');
+    if (root === null || root.trim() === '') {
+      sendJson(response, 400, { error: '缺少 root 或 all=1 参数' });
+      return;
+    }
+    sendJson(response, 200, { recent: manager.removeRecent(root) });
+    return;
+  }
+
   if (method === 'GET' && path === '/api/inbox') {
     sendJson(response, 200, collectProposalInbox(manager));
     return;

@@ -37,6 +37,11 @@ export function gitCommonDirOf(root: string): string | null {
   }
 }
 
+/** 当前路径所在 worktree 的分支（纯 fs，零 git 子进程；非 Git 目录为 null）。 */
+export function branchOf(root: string): string | null {
+  return inspectGitWorktree(root)?.branch ?? null;
+}
+
 /**
  * 归层兜底：已投影文件 O(1) 命中；新文件/未落盘文件按配置前缀或零配置层名做最长匹配。
  * 与 core/projector.ts 同口径：配置模式未命中返回 `_unlayered`，零配置根散文件归 `_root`。

@@ -2350,3 +2350,71 @@ button.danger:hover {
   color: var(--text-mute);
   white-space: nowrap;
 }
+
+/* ---------- v0.10.1：最近项目分支徽标 + 单条移除 / 清空 ---------- */
+.ws-recent-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.ws-recent-head .ws-recent-title {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.ws-recent-branch {
+  flex: none;
+  max-width: 130px;
+  padding: 0 5px;
+  overflow: hidden;
+  font-size: 9px;
+  line-height: 15px;
+  color: #7dd3fc;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  word-break: keep-all;
+  background: #0e1c26;
+  border: 1px solid #24506a;
+  border-radius: 999px;
+}
+
+.ws-recent-clear {
+  padding: 1px 6px;
+  font-size: 10px;
+  color: var(--text-mute);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.ws-recent-clear:hover:not(:disabled) {
+  color: #fecaca;
+  border-color: #7f2d34;
+  background: #1a0f12;
+}
+
+.ws-recent-remove {
+  padding: 3px 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-mute);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.ws-recent-remove:hover:not(:disabled) {
+  color: #fecaca;
+  border-color: #7f2d34;
+  background: #1a0f12;
+}
+
+.ws-recent-clear:disabled,
+.ws-recent-remove:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}

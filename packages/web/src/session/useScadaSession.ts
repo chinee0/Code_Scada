@@ -19,7 +19,7 @@ import type {
   ApiWorkspaceInfo,
 } from '../drivers/api-types';
 import { buildUrlSearch, readUrlSelection, resolveTabSelection } from './tab-selection';
-import { loadTabActivity, loadTabDetails, loadTabSnapshot, requestCloseTab, requestFocusTab, requestNewTab, requestOpenCurrent, requestResetBaseline } from './tab-requests';
+import { loadTabActivity, loadTabDetails, loadTabSnapshot, requestClearRecent, requestCloseTab, requestFocusTab, requestNewTab, requestOpenCurrent, requestRemoveRecent, requestResetBaseline } from './tab-requests';
 import type { WorkspaceOpenInput, WorkspaceOpenMode } from './tab-requests';
 import { ActivityStore } from './activity-store';
 import { useTabStream } from './useTabStream';
@@ -56,6 +56,8 @@ export interface ScadaSession {
   ) => Promise<OpenWorkspaceResult>;
   readonly focusTab: (tabId: string) => Promise<void>;
   readonly closeTab: (tabId: string) => Promise<OpenWorkspaceResult>;
+  readonly removeRecent: (root: string) => Promise<OpenWorkspaceResult>;
+  readonly clearRecent: () => Promise<OpenWorkspaceResult>;
   readonly resetBaseline: () => void;
 }
 
@@ -284,6 +286,28 @@ export function useScadaSession(): ScadaSession {
     [updatePinned],
   );
 
+  const removeRecent = useCallback(async (root: string): Promise<OpenWorkspaceResult> => {
+    if (readonlyRef.current) return { ok: false, error: '只读观察模式禁止修改操作' };
+    try {
+      const recent = await requestRemoveRecent(root);
+      setWorkspace((prev) => (prev === null ? prev : { ...prev, recent }));
+      return { ok: true };
+    } catch (cause) {
+      return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
+    }
+  }, []);
+
+  const clearRecent = useCallback(async (): Promise<OpenWorkspaceResult> => {
+    if (readonlyRef.current) return { ok: false, error: '只读观察模式禁止修改操作' };
+    try {
+      const recent = await requestClearRecent();
+      setWorkspace((prev) => (prev === null ? prev : { ...prev, recent }));
+      return { ok: true };
+    } catch (cause) {
+      return { ok: false, error: cause instanceof Error ? cause.message : String(cause) };
+    }
+  }, []);
+
   const resetBaseline = useCallback(() => {
     if (readonlyRef.current) return;
     void requestResetBaseline(pinnedRef.current).catch(() => undefined);
@@ -306,6 +330,8 @@ export function useScadaSession(): ScadaSession {
     openWorkspace,
     focusTab,
     closeTab,
+    removeRecent,
+    clearRecent,
     resetBaseline,
   };
 }

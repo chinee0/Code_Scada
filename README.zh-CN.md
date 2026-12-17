@@ -8,7 +8,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20.11-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Core: Zero-LLM](https://img.shields.io/badge/Core-Zero--LLM%20AST-0ea5e9)](#三条硬红线)
-[![Tests](https://img.shields.io/badge/Tests-602%20passing-22c55e)](#本地开发)
+[![Tests](https://img.shields.io/badge/Tests-612%20passing-22c55e)](#本地开发)
 
 [English](./README.md) · **简体中文**
 
@@ -73,6 +73,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 - **三通道零侵入接入 + Watcher 补集归因（v0.9）**：极薄零依赖 Hook `code-scada-hook` 直连 `dist/entry/hook-emit.js`（只依赖 4 个 Node 内置模块，支持 CLI 参数与通用 stdin JSON 模式、自动过滤读工具、`code-scada activity --print-hook` 一键打印命令、异常 / 超时 150ms 静默 exit 0）；CLI `code-scada activity`；MCP 第 7 个工具 `report_activity`。未被 Agent / 人工认领的本地磁盘写入由 Watcher 在 3s 短期归属窗外自动归因为 `本地/人工`，单批 >5 文件自动风暴抑制。
 - **Git Worktree 原生协同（v0.10）**：纯 `node:fs` 发现同仓库全部兄弟 Worktree（零 `git` 子进程，绝不松动只读 Git 命令白名单）。顶栏 **`Worktrees ▾`** 按需拉取并列出所有兄弟 Worktree 与分支，点击一键新标签 / 新窗口打开——自动映射 monorepo 子目录，并继承当前标签的 `scope` / `configPath` / `tsconfigPath` / `projectType` / `pythonPaths`（仓内配置自动重基到目标 Worktree，仓外共享配置原样保留）。注册表登记 `gitCommonDir`，`code-scada-hook` / CLI / MCP 无需先打开兄弟标签即可投送到主线：主线画布按子路径隔离投出带 `[branch]` 前缀的虚线光标（新文件按层规则自动归层不隐身，可在 `Worktrees ▾` 中一键开关）；同文件在两个不同 Worktree（或兄弟 Worktree + 主线本地保存）同时编辑时直接亮出 **`⚡ 跨分支冲突`**。`TabBar` 叶子订阅独立轻量摘要通道（`0 AppShell/Canvas 重渲染`），仅按各标签自身本工作区实干点亮青 / 红呼吸点，绝不被跨分支影子误亮。
 - **显式 `--config` 配置文件热重载（v0.10）**：无论配置文件位于仓库外还是自定义文件名，监听其所在目录以兼容编辑器原子重命名保存，命中文件名并去抖后自动刷新告警与层投影，无需重新选仓。
+- **最近项目分支徽标与清单管理（v0.10.1）**：欢迎页与顶栏切换器里的每个最近项目实时解析并显示当前 Git 分支（`branchOf`，纯 `node:fs`、零 `git` 子进程；`branch` 不写入 `recent-workspaces.json`），与配置文件名徽标并列区分。非只读时可用每行 `×` 移除单条、标题栏「清空」一键清空；两者只修改用户级最近项目清单，不删除本地文件或仓库，只读模式在本地直接拒绝，并由 `DELETE /api/workspace/recent`（`?root=<path>` / `?all=1`，只读 `403`）提供后端支持。清单写盘采用临时文件 + rename（`EPERM`/`EBUSY` 回退直写并清理 tmp）；`pnpm test` 通过 Vitest `globalSetup` 将 `CODE_SCADA_STATE_DIR` 隔离到每次运行的临时目录并在 `teardown` 清理。
 
 ---
 
@@ -523,7 +524,8 @@ export function apply(ctx) {
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/api/state` | 返回当前 `Snapshot`、层投影、告警、基线 `StructuralDelta`、`diagnostics`、`localRoot`、`editorScheme`，以及 `proposals` 摘要与 `activeProposal`（预演态 + 进度）；尚未选仓时返回 `{ "empty": true }` |
-| `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表 + `{ activeTabId, tabs, readonly }`（欢迎态 `active: null`） |
+| `GET` | `/api/workspace` | 当前工作区规格 + 最近项目列表（每条自动附带实时 `branch` 字段：当前 Git 分支名或 `null`，纯 `node:fs` 解析、不落盘）+ `{ activeTabId, tabs, readonly }`（欢迎态 `active: null`） |
+| `DELETE` | `/api/workspace/recent` | 移除最近项目（不删除本地文件）：`?root=<path>` 移除单条、`?all=1` 清空整个列表，返回 `{ recent }`（剩余条目仍带实时分支）；参数均缺失返回 `400`，只读模式返回 `403` |
 | `POST` | `/api/workspace/open` | 打开/切换工作区：`{ root, projectType?, scope?, configPath?, tsconfigPath?, pythonPaths?, includeTests?, target?: current\|new_tab, activateTab?, recordRecent?, restoreLastProposal?, view?, proposal? }`，返回 `{ active, activeTabId, tab, tabs, recent, state }` |
 | `GET` | `/api/tabs` | `{ activeTabId, tabs, readonly }`；每个标签摘要含 `tabId`、去歧义 `label`、`root`、`branch`、`configSource`、`activeProposalId`、`active`、`configPath`、`scope` 与持久化视图 `view` |
 | `POST` | `/api/tabs` | 新建标签（同仓标签不复用、不淘汰；上限 8 个，第 9 个返回 400）：工作区 spec 字段 + `proposal?`、`view?`、`activateTab?`、`recordRecent?`、`restoreLastProposal?`、`openWindow?`；返回 `201 { tab, tabs, activeTabId, state, url, readonlyUrl, windowOpened }` |
@@ -582,7 +584,8 @@ packages/
 ## 路线图与边界
 
 ### 当前进展与规划
-- **v0.10（当前）**：**Git Worktree 原生协同与显式配置文件热重载** —— 纯 `node:fs` 兄弟 Worktree 发现（零 `git` 子进程，只读 Git 白名单未松动）、按需 `Worktrees ▾` 切换器（monorepo 子路径映射 + `scope/configPath/tsconfigPath/projectType/pythonPaths` 继承）、`gitCommonDir` 路由的 Hook/CLI/MCP 跨分支投影（虚线 `[branch]` 光标与 `⚡ 跨分支冲突` 预警）、仅在本地实干时点亮的 `TabBar` 呼吸点（独立摘要通道，0 `AppShell`/`Canvas` 重渲染），以及监听目录、兼容原子重命名保存的显式 `--config` 热重载。已通过 58 个测试文件 / 602 个用例及 0 红灯 / 0 琥珀架构自扫。
+- **v0.10.1（当前）**：**最近项目分支徽标、可移除/清空与 Vitest 状态隔离** —— 最近项目实时附带 Git 分支（`branchOf`，纯 `node:fs`、不落盘）、逐行 `×` 移除与一键清空（`DELETE /api/workspace/recent`，只读本地/服务端双重守卫，tmp + rename 落盘），以及 Vitest `globalSetup` 将 `CODE_SCADA_STATE_DIR` 隔离到独立临时目录并在 `teardown` 清理。已通过 62 个测试文件 / 612 个用例及 0 红灯 / 0 琥珀架构自扫。
+- **v0.10（已完成）**：**Git Worktree 原生协同与显式配置文件热重载** —— 纯 `node:fs` 兄弟 Worktree 发现（零 `git` 子进程，只读 Git 白名单未松动）、按需 `Worktrees ▾` 切换器（monorepo 子路径映射 + `scope/configPath/tsconfigPath/projectType/pythonPaths` 继承）、`gitCommonDir` 路由的 Hook/CLI/MCP 跨分支投影（虚线 `[branch]` 光标与 `⚡ 跨分支冲突` 预警）、仅在本地实干时点亮的 `TabBar` 呼吸点（独立摘要通道，0 `AppShell`/`Canvas` 重渲染），以及监听目录、兼容原子重命名保存的显式 `--config` 热重载。已通过 62 个测试文件 / 612 个用例及 0 红灯 / 0 琥珀架构自扫。
 - **v0.9（已完成）**：**实时协作光标、写冲突检测与零依赖 Hook** —— 纯内存活动租约内核（`ActivityTracker` + `ActivityHub`）、三通道零侵入接入（`code-scada-hook` 直连 `dist/entry/hook-emit.js`、CLI `code-scada activity`、MCP `report_activity`）、Watcher 补集归因（3s 归属窗外归为 `本地/人工`，>5 文件风暴抑制）、GPU 合成叠加层（L1 层块折叠 / L2 文件块定位与红色 `⚡ 冲突` 徽标）、顶栏 `ActivityToggle`，以及严格 ISA-101 零噪音护栏（零磁盘写入、空闲 0 DOM / 监听 / rAF、100ms 尾沿合批、活动/pan/zoom 0 React 重渲染与 0 ELK 重排）。其活动租约内核与 Hook 仍是 v0.10 协同层的底座。
 - **v0.8（已完成）**：**多工作区并行标签与原生多窗口** —— 单服务最多 8 个独立预演标签（`/api/tabs*`、全部端点 `?tab=`、`/ws?tab=` 按标签隔离），worktree/分支/配置去歧义标签名，`openWindow:true` 触发真正的第二个原生 `BrowserWindow`；MCP `open_workspace` 默认会话隔离（`recordRecent:false`）并返回 `sessionId / workspaceId / attachedTo / desktopActiveUnchanged / delivery`，`propose_changes` / `clear_proposal` 默认 `target="session"`，显式 `tab:<id>` / `new_tab` / `new_window` / `standalone` 才投送。**独立只读观察与 HTTP 深链** —— `code-scada open --independent [--port 0|<n>] [--readonly]`、`propose --deliver none|new-tab|new-window|independent[:port]`、`propose --json` 自包含 `context`、硬性只读 `403` 守卫，以及一键复制 `/?tab=...&readonly=1&view=...&layer=...&proposal=...`。**全局 Proposal Inbox 与重启恢复** —— `GET /api/inbox` 跨工作区/Agent worktree 汇总方案并标注 active/saved、openTabId 与 progress，支持一键新标签/新窗口并排审阅；桌面端持久化标签组并在重启后恢复各标签 `activeProposalId` 与 L1/L2/all 视图。
 - **v0.7（已完成）**：**拟修改蓝图预演与落地对账** —— 六类声明式原子操作、纯内存虚拟快照 + 完整 `AlertEngine` 重跑（跨层违规 / 新环 / 被消除告警）、补丁幻觉自检、ISA-101 虚线 plan 叠加（红灯实线压过任何 plan 样式）、Plan vs. Reality 落地进度、JSON 粘贴导入，以及 CLI / HTTP / MCP 三通道（`propose`、`/api/proposals*`、`propose_changes` / `clear_proposal`）。**确定性 Mermaid 导出** —— 四档粒度（`impact` / `L1` / `L2` / `all`）、逐字节可复现、自动 ID 与转义标签、`%%` 架构与告警头、精确 `linkStyle`，以及顶栏 `MMD ▾` 实时预览 + Token 估算 + 一键复制带围栏文本。另加 **`code-scada state`**（一次性只读快照，含 `alertsByRule` + `diagnostics`）与 **MCP 动态切仓**（`open_workspace`、零扫描空态启动、`pythonPaths` 感知的重开）。
@@ -603,7 +606,7 @@ packages/
 pnpm install
 pnpm build       # 构建 core / web (Vite + 清理校验) / cli / desktop，并拷贝静态资源进 cli/dist/web
 pnpm typecheck   # 对四个包及全部 *.test.ts / *.test.tsx 执行类型检查
-pnpm test        # 运行 Vitest 全量单测（58 文件 / 602 用例通过）
+pnpm test        # 运行 Vitest 全量单测（62 文件 / 612 用例通过；状态目录自动隔离到临时目录）
 pnpm desktop     # 启动 Electron 桌面端
 pnpm desktop:dev # 先构建全部包，再启动桌面端
 ```

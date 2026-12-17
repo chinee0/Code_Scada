@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -33,10 +33,21 @@ afterEach(() => {
 describe('运行态目录 · 位置', () => {
   it('默认落在用户缓存根下，而不是仓库内', () => {
     const root = makeRepo();
-    const dir = resolve(scadaDir(root));
-    expect(dir.startsWith(resolve(stateRoot()))).toBe(true);
-    expect(dir.startsWith(resolve(root))).toBe(false);
-    expect(scadaDirLivesInRepo(root)).toBe(false);
+    const previous = process.env['CODE_SCADA_STATE_DIR'];
+    delete process.env['CODE_SCADA_STATE_DIR'];
+    try {
+      const base = process.platform === 'win32'
+        ? (process.env['LOCALAPPDATA'] ?? join(homedir(), '.cache'))
+        : (process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache'));
+      expect(resolve(stateRoot())).toBe(resolve(join(base, 'code-scada')));
+      const dir = resolve(scadaDir(root));
+      expect(dir.startsWith(resolve(stateRoot()))).toBe(true);
+      expect(dir.startsWith(resolve(root))).toBe(false);
+      expect(scadaDirLivesInRepo(root)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env['CODE_SCADA_STATE_DIR'];
+      else process.env['CODE_SCADA_STATE_DIR'] = previous;
+    }
   });
 
   it('同一仓库的不同写法（尾斜杠 / 大小写）命中同一目录', () => {

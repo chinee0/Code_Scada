@@ -31,6 +31,7 @@ export type {
 } from './session/workspace-session.js';
 export { WorkspaceManager, TabNotFoundError, WorkspaceSwitchError } from './session/workspace-manager.js';
 export type {
+  EnrichedRecentWorkspace,
   ManagerEvent,
   ProjectType,
   RecentWorkspace,

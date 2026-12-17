@@ -34,6 +34,8 @@ interface StatusBarProps {
   readonly inbox: { readonly open: boolean; readonly toggle: () => void };
   /** 只读观察：打开/切换项目与重置基线等写操作禁用。 */
   readonly readonly?: boolean;
+  readonly onRemoveRecent?: (root: string) => void;
+  readonly onClearRecent?: () => void;
   readonly level: Level;
   readonly onlyChanged: boolean;
   readonly view: 'layered' | 'all';
@@ -173,6 +175,9 @@ export function StatusBar(props: StatusBarProps) {
             bridge={props.bridge}
             workspace={props.workspace}
             onOpen={openWorkspace}
+            readonly={readonly}
+            onRemoveRecent={props.onRemoveRecent}
+            onClearRecent={props.onClearRecent}
           />
         ) : null}
       </div>

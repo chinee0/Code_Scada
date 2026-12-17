@@ -194,6 +194,9 @@ export function App() {
         bridge={bridge}
         workspace={session.workspace}
         onOpen={handleOpenWorkspace}
+        readonly={session.readonly}
+        onRemoveRecent={session.removeRecent}
+        onClearRecent={session.clearRecent}
       />
     );
   }
@@ -264,6 +267,8 @@ export function App() {
         onOpenWorkspace={handleOpenWorkspace}
         connected={session.connected}
         readonly={session.readonly}
+        onRemoveRecent={session.removeRecent}
+        onClearRecent={session.clearRecent}
         activityStore={session.activityStore}
         showCursors={showCursors}
         onToggleCursors={() => setShowCursors((value) => !value)}
