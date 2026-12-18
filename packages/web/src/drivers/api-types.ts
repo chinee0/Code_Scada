@@ -143,11 +143,27 @@ export interface ApiLayerEdge {
   readonly typeOnly: number;
 }
 
+export interface ApiDisplayNode {
+  readonly id: string;
+  readonly label: string;
+  readonly path: string;
+  readonly parent: string | null;
+  readonly children: readonly string[];
+}
+
+export interface ApiDisplayTree {
+  readonly root: string | null;
+  readonly nodes: readonly ApiDisplayNode[];
+  readonly fileParent: Readonly<Record<string, string>>;
+  readonly layerAnchor: Readonly<Record<string, string>>;
+}
+
 export interface ApiProjection {
   readonly names: readonly string[];
   readonly fileLayer: Readonly<Record<string, string>>;
   readonly layers: readonly ApiLayer[];
   readonly layerEdges: readonly ApiLayerEdge[];
+  readonly display: ApiDisplayTree;
 }
 
 export interface ApiAlert {

@@ -242,7 +242,7 @@ describe('export · Mermaid 三通道之一（CLI）', () => {
       expect(text.startsWith('flowchart TB')).toBe(true);
       expect(text).not.toContain('%% ');
       // --max-nodes 1：只剩 1 个节点，且头被关掉后不再有截断提示
-      const nodes = text.split('\n').filter((line) => /^\s{2,4}n\d+\["/.test(line));
+      const nodes = text.split('\n').filter((line) => /^\s{2,}n\d+\["/.test(line));
       expect(nodes).toHaveLength(1);
     } finally {
       rmSync(scadaDir(root), { recursive: true, force: true });

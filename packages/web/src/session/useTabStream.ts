@@ -75,7 +75,7 @@ export function useTabStream(options: TabStreamOptions): void {
             readonly?: boolean;
             state?: ApiState;
             entry?: ApiJournalEntry;
-            leases?: ApiActivitySnapshot['leases']; conflicts?: ApiActivitySnapshot['conflicts']; recent?: ApiActivitySnapshot['recent'];
+            leases?: ApiActivitySnapshot['leases']; conflicts?: ApiActivitySnapshot['conflicts']; recent?: ApiActivitySnapshot['recent']; work?: ApiActivitySnapshot['work'];
           };
           if (payload.type === 'tabs' && Array.isArray(payload.tabs)) {
             const nextTabs = payload.tabs;
@@ -110,7 +110,12 @@ export function useTabStream(options: TabStreamOptions): void {
             );
           }
           if (payload.type === 'activity') {
-            activityStore.applyFrame(payload.tabId ?? null, { leases: payload.leases ?? [], conflicts: payload.conflicts ?? [], recent: payload.recent ?? [] });
+            activityStore.applyFrame(payload.tabId ?? null, {
+              leases: payload.leases ?? [],
+              conflicts: payload.conflicts ?? [],
+              recent: payload.recent ?? [],
+              ...(Array.isArray(payload.work) ? { work: payload.work } : {}),
+            });
           }
           if (payload.type === 'state' && payload.state !== undefined) {
             if (

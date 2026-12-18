@@ -5,7 +5,15 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { ActivityConflict } from '../../session/activity-tracker.js';
+import {
+  isAgentWorkStage,
+  parseAgentTestProgress,
+  summarizeWorkText,
+} from '../../session/agent-work.js';
+import { parseAgentActionEvent } from '../../session/agent-action.js';
+import type { AgentActionEvent } from '../../session/agent-action.js';
+import type { AgentTestProgress, AgentWorkStage } from '../../session/agent-work.js';
+import type { ActivityConflict, ActivityPhase } from '../../session/activity-tracker.js';
 import type { ActivityHub, ActivityReportRequest } from '../../session/activity-hub.js';
 import type { WorkspaceManager } from '../../session/workspace-manager.js';
 import { readJsonBody, sendJson } from './respond.js';
@@ -77,6 +85,17 @@ export async function handleActivityRequest(
   const actor = textOf(body['actor']);
   const file = textOf(body['file']);
   const phase = body['phase'];
+  const stageRaw = body['stage'];
+  let stage: AgentWorkStage | undefined;
+  if (stageRaw !== undefined && stageRaw !== null) {
+    if (typeof stageRaw !== 'string' || !isAgentWorkStage(stageRaw)) {
+      sendJson(response, 400, {
+        error: `stage 必须是 thinking / planning / reading / coding / writing-test / running-test / verifying / blocked / done`,
+      });
+      return true;
+    }
+    stage = stageRaw;
+  }
   if (sessionId === null) {
     sendJson(response, 400, { error: '缺少必填字段: sessionId' });
     return true;
@@ -85,11 +104,22 @@ export async function handleActivityRequest(
     sendJson(response, 400, { error: '缺少必填字段: actor' });
     return true;
   }
-  if (file === null) {
+  if (file === null && stage === undefined) {
     sendJson(response, 400, { error: '缺少必填字段: file' });
     return true;
   }
-  if (phase !== 'editing' && phase !== 'saved' && phase !== 'idle') {
+  let leasePhase: ActivityPhase | undefined;
+  if (phase !== undefined && phase !== null) {
+    if (phase !== 'editing' && phase !== 'saved' && phase !== 'idle') {
+      sendJson(response, 400, { error: 'phase 必须是 editing / saved / idle' });
+      return true;
+    }
+    if (file === null) {
+      sendJson(response, 400, { error: 'phase 需要 file' });
+      return true;
+    }
+    leasePhase = phase;
+  } else if (file !== null && stage === undefined) {
     sendJson(response, 400, { error: 'phase 必须是 editing / saved / idle' });
     return true;
   }
@@ -123,12 +153,58 @@ export async function handleActivityRequest(
   const tabParam = url.searchParams.get('tab');
   const tabId = tabParam === null || tabParam === '' ? undefined : tabParam;
   const root = textOf(rootRaw);
+  let summary: string | null | undefined;
+  if (body['summary'] !== undefined) {
+    try {
+      summary = summarizeWorkText(body['summary']);
+    } catch (error) {
+      sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+  }
+  let targets: readonly string[] | undefined;
+  if (body['targets'] !== undefined && body['targets'] !== null) {
+    if (!Array.isArray(body['targets']) || body['targets'].some((item) => typeof item !== 'string')) {
+      sendJson(response, 400, { error: 'targets 必须是字符串数组' });
+      return true;
+    }
+    targets = body['targets'] as string[];
+  }
+  let test: AgentTestProgress | null | undefined;
+  if (body['test'] !== undefined) {
+    try {
+      test = parseAgentTestProgress(body['test']);
+    } catch (error) {
+      sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+  }
+  let action: AgentActionEvent | null | undefined;
+  if (body['action'] !== undefined) {
+    try {
+      action = parseAgentActionEvent(body['action']);
+    } catch (error) {
+      sendJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+      return true;
+    }
+  }
+  const proposalRaw = body['proposalId'];
+  if (proposalRaw !== undefined && proposalRaw !== null && typeof proposalRaw !== 'string') {
+    sendJson(response, 400, { error: 'proposalId 必须是字符串或 null' });
+    return true;
+  }
   const payload: ActivityReportRequest = {
     sessionId: sessionId.trim(),
     actor: actor.trim(),
     kind,
-    file,
-    phase,
+    ...(file === null ? {} : { file }),
+    ...(leasePhase === undefined ? {} : { phase: leasePhase }),
+    ...(stage === undefined ? {} : { stage }),
+    ...(summary === undefined ? {} : { summary }),
+    ...(targets === undefined ? {} : { targets }),
+    ...(test === undefined ? {} : { test }),
+    ...(action === undefined ? {} : { action }),
+    ...(typeof proposalRaw === 'string' || proposalRaw === null ? { proposalId: proposalRaw } : {}),
     ...(typeof toolRaw === 'string' || toolRaw === null ? { tool: toolRaw } : {}),
     ...(typeof ttlRaw === 'number' ? { ttlMs: ttlRaw } : {}),
     ...(root === null ? {} : { root }),

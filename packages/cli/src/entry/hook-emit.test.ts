@@ -270,6 +270,126 @@ describe('hook-emit · CLI 参数与 stdin JSON 模式', () => {
     });
   });
 
+  it('测试文件写入自动推断 stage=writing-test；显式 --stage/--summary 原样透传', async () => {
+    writeActive(serverUrl);
+    const testFile = join(root, 'src', 'a.test.ts');
+    const testWrite = await runHook([
+      '--file',
+      testFile,
+      '--phase',
+      'editing',
+      '--session',
+      'hook-test',
+      '--root',
+      root,
+    ]);
+    expect(testWrite.status).toBe(0);
+    expect(requests[0]).toMatchObject({
+      file: testFile,
+      phase: 'editing',
+      stage: 'writing-test',
+    });
+    expect(String(requests[0]?.['summary'])).toContain('a.test.ts');
+
+    const thinking = await runHook([
+      '--file',
+      filePath,
+      '--phase',
+      'saved',
+      '--stage',
+      'thinking',
+      '--summary',
+      '确认根画框为何被包裹',
+      '--session',
+      'hook-think',
+      '--root',
+      root,
+    ]);
+    expect(thinking.status).toBe(0);
+    expect(requests[1]).toMatchObject({
+      stage: 'thinking',
+      summary: '确认根画框为何被包裹',
+      file: filePath,
+    });
+  });
+
+  it('读/搜 Hook 默认关闭；reads 开关上报 reading 动作；commands 开关上报安全摘要与 ok/error', async () => {
+    writeActive(serverUrl);
+    const readPre = JSON.stringify({
+      session_id: 'read-sess',
+      tool_name: 'Read',
+      tool_use_id: 'read-1',
+      hook_event_name: 'PreToolUse',
+      tool_input: { file_path: filePath },
+      cwd: root,
+    });
+    await runHook([], readPre, { ...process.env, CODE_SCADA_HOOK_ACTIONS: 'writes' });
+    expect(requests).toHaveLength(0);
+    const readEnv = { ...process.env, CODE_SCADA_HOOK_ACTIONS: 'reads' };
+    await runHook([], readPre, readEnv);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      stage: 'reading',
+      action: { id: 'read-1', tool: 'Read', status: 'running', target: filePath },
+    });
+    expect(requests[0]?.['file']).toBeUndefined();
+    expect(requests[0]?.['phase']).toBeUndefined();
+    const readPost = JSON.stringify({
+      session_id: 'read-sess',
+      tool_name: 'Read',
+      tool_use_id: 'read-1',
+      hook_event_name: 'PostToolUse',
+      tool_input: { file_path: filePath },
+      tool_response: {},
+      cwd: root,
+    });
+    await runHook([], readPost, readEnv);
+    expect(requests[1]).toMatchObject({
+      stage: 'reading',
+      action: { id: 'read-1', tool: 'Read', status: 'ok', target: filePath },
+    });
+
+    requests.length = 0;
+    const shellEnv = { ...process.env, CODE_SCADA_HOOK_ACTIONS: 'commands' };
+    const command = `TOKEN=secret Authorization="Bearer x" pnpm --filter @scope/web test --run`;
+    const shellPre = JSON.stringify({
+      session_id: 'shell-sess',
+      tool_name: 'Bash',
+      tool_use_id: 'cmd-1',
+      hook_event_name: 'PreToolUse',
+      tool_input: { command },
+      cwd: root,
+    });
+    await runHook([], shellPre, shellEnv);
+    expect(requests[0]).toMatchObject({
+      stage: 'running-test',
+      action: { id: 'cmd-1', tool: 'Bash', status: 'running', commandSummary: 'pnpm test' },
+    });
+    expect(JSON.stringify(requests)).not.toContain('TOKEN=secret');
+    expect(JSON.stringify(requests)).not.toContain('Bearer');
+    expect(JSON.stringify(requests)).not.toContain('@scope');
+    const shellPost = JSON.stringify({
+      session_id: 'shell-sess',
+      tool_name: 'Bash',
+      tool_use_id: 'cmd-1',
+      hook_event_name: 'PostToolUse',
+      tool_input: { command },
+      tool_response: { exit_code: 1, durationMs: 321 },
+      cwd: root,
+    });
+    await runHook([], shellPost, shellEnv);
+    expect(requests[1]).toMatchObject({
+      stage: 'running-test',
+      action: {
+        id: 'cmd-1',
+        tool: 'Bash',
+        status: 'error',
+        commandSummary: 'pnpm test',
+        durationMs: 321,
+      },
+    });
+  });
+
   it('stdin JSON：PreToolUse + edit_file 命中 editing；PostToolUse + write_file 命中 saved', async () => {
     writeActive(serverUrl);
     const pre = JSON.stringify({

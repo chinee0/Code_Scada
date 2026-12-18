@@ -106,6 +106,26 @@ describe('L1 · 层间拓扑', () => {
     expect(result.code).toMatch(/linkStyle \d+ stroke:#e05a5a/);
   });
 
+  it('显式 display.groups 的顶层命名组仍是可见子图，合成根画框不导出', () => {
+    const base = 'src/features/flow2/ui';
+    const snapshot = subset([`${base}/flow/canvas/Canvas.tsx`, `${base}/flow/panels/Panel.tsx`], []);
+    const { projection, alerts } = analyze(snapshot, {
+      layers: { flow: [`${base}/flow`] },
+      display: { groups: [{ name: 'ui', paths: [base] }] },
+    });
+    expect(projection.display.root).toBe('display:root');
+    expect(projection.display.layerAnchor['flow']).toBe(`dir:${base}/flow`);
+    const result = renderMermaid({
+      snapshot,
+      projection,
+      alerts,
+      options: { level: 'L1' },
+    });
+    expect(result.code).toContain('  subgraph sg1["ui"]');
+    expect(result.code).not.toContain('（根目录）');
+    expect(result.code.match(/^\s+subgraph /gm)?.length).toBe(2);
+  });
+
   it('合法跨层边走普通实线并带依赖条数', () => {
     const { projection, alerts } = analyze(legal);
     const result = renderMermaid({ snapshot: legal, projection, alerts });
@@ -137,6 +157,18 @@ describe('L1 · 层间拓扑', () => {
     expect(result.code.startsWith('flowchart TB')).toBe(true);
     expect(result.code).not.toContain('%% ');
   });
+
+  it('L1 层节点挂进 layerAnchor 展示容器：项目根画框不导出，子目录子图保留', () => {
+    const intra = subset(paths, [['src/a/x.ts', 'src/a/z.ts']]);
+    const { projection, alerts } = analyze(intra);
+    const result = renderMermaid({ snapshot: intra, projection, alerts, options: { level: 'L1' } });
+
+    expect(result.code).toMatch(
+      /^  subgraph sg1\["a"\]\n    n\d+\["alpha \(2 文件\)"\]:::existing\n  end\n  subgraph sg2\["b"\]\n    n\d+\["beta \(1 文件\)"\]:::existing\n  end/m,
+    );
+    expect(result.code).not.toContain('subgraph sg1["src"]');
+    expect(result.nodeCount).toBe(2);
+  });
 });
 
 describe('L2 · 指定层子图 + 边界参考', () => {
@@ -148,7 +180,7 @@ describe('L2 · 指定层子图 + 边界参考', () => {
     ],
   );
 
-  it('层内按子目录分包，层根散文件归（层根），跨界邻居按层分组', () => {
+  it('层内按展示树嵌套子图（根不包裹：a → end），跨界邻居仍按规则层分组', () => {
     const { projection, alerts } = analyze(snapshot);
     const result = renderMermaid({
       snapshot,
@@ -157,17 +189,19 @@ describe('L2 · 指定层子图 + 边界参考', () => {
       options: { level: 'L2', layer: 'alpha' },
     });
 
-    expect(result.code).toContain('subgraph sg1["（层根）"]');
-    expect(result.code).toContain('subgraph sg2["end"]');
-    expect(result.code).toContain('subgraph sg3["边界 · beta"]');
+    expect(result.code).not.toContain('subgraph sg1["src"]');
+    expect(result.code).toContain('  subgraph sg1["a"]');
+    expect(result.code).toContain('    subgraph sg3["end"]');
+    expect(result.code).toContain('  subgraph sg2["边界 · beta"]');
     expect(result.code).toMatch(/n\d+\["b\.ts"\]/);
     expect(result.code).toMatch(/n\d+\["end\/a\[1\]\.ts"\]/);
     expect(result.code).toMatch(/n\d+\["src\/b\/c\.ts"\]/);
     expect(result.nodeCount).toBe(3);
     expect(result.edgeCount).toBe(2);
-    // subgraph / end 必须平衡
+    // subgraph / end 必须平衡，且 end 关闭在正确的缩进层级
     expect(result.code.match(/^\s+subgraph /gm)?.length).toBe(3);
     expect(result.code.match(/^\s+end$/gm)?.length).toBe(3);
+    expect(result.code).toContain('    end\n  end\n  subgraph sg2');
   });
 
   it('层不存在时抛 MermaidError（宿主翻成 400）', () => {
@@ -479,7 +513,7 @@ describe('M1 复核缺陷回归', () => {
     expect(result.edgeCount).toBe(0);
   });
 
-  it('拟删文件渲染为 planRemove + 「✕ … [拟删]」，并按原层分组', () => {
+  it('拟删文件渲染为 planRemove + 「✕ … [拟删]」，根画框下的幽灵文件保持在顶层', () => {
     const snapshot = subset(['src/a/x.ts'], []);
     const { projection, alerts } = analyze(snapshot);
     const result = renderMermaid({
@@ -496,7 +530,7 @@ describe('M1 复核缺陷回归', () => {
     });
     expect(result.code).toContain('✕ src/a/gone.ts [拟删]');
     expect(result.code).toContain(':::planRemove');
-    expect(result.code).toContain('subgraph sg1["拟删 · alpha"]');
+    expect(result.code).not.toContain('subgraph');
     expect(result.code).not.toContain('（已删除）');
   });
 
@@ -581,8 +615,8 @@ describe('确定性 · 正序 / 逆序插入同一内容', () => {
 /* 6. 语法自检：逐行形式校验（等价于"能被 Mermaid 解析"的结构约束）      */
 /* ------------------------------------------------------------------ */
 
-const NODE_LINE = /^ {2,4}n\d+\["[^"\n]*"\]:::(existing|changed|alertRed|alertAmber|planAdd|planMod|planRemove)$/;
-const GROUP_OPEN = /^ {2}subgraph sg\d+\["[^"\n]*"\]$/;
+const NODE_LINE = /^(?: {2})+n\d+\["[^"\n]*"\]:::(existing|changed|alertRed|alertAmber|planAdd|planMod|planRemove)$/;
+const GROUP_OPEN = /^(?: {2})+subgraph sg\d+\["[^"\n]*"\]$/;
 // 违规边必须是**有向**粗箭头 `== "…" ==>`；无向 `== "…" ==` 一律算非法行。
 const EDGE_LINE =
   /^ {2}n\d+ (?:-->|-\.->|== "[^"\n]*" ==>|-\.[^>]*\.->)(?:\|"[^"\n]*"\|)? n\d+$/;
@@ -605,7 +639,7 @@ function assertWellFormed(code: string): void {
       depth += 1;
       continue;
     }
-    if (line === '  end') {
+    if (/^(?: {2})+end$/.test(line)) {
       depth -= 1;
       expect(depth).toBeGreaterThanOrEqual(0);
       continue;

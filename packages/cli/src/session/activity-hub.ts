@@ -7,13 +7,40 @@
 import { isAbsolute, relative, resolve } from 'node:path';
 
 import { inspectGitWorktree, mapSubpathToWorktree } from '../drivers/git/worktrees.js';
+import { AgentWorkTracker, mapWorktreeTarget } from './agent-work.js';
+import type { AgentActionEvent } from './agent-action.js';
+import type {
+  ActivitySnapshotWithWork,
+  AgentTestProgress,
+  AgentWorkInput,
+  AgentWorkStage,
+} from './agent-work.js';
 import { ActivityTracker } from './activity-tracker.js';
-import type { ActivityInput, ActivitySnapshot } from './activity-tracker.js';
+import type {
+  ActivityInput,
+  ActivityKind,
+  ActivityPhase,
+  ActivityWorktreeOrigin,
+} from './activity-tracker.js';
 import { normalizeRoot } from './server-discovery.js';
 import type { WorkspaceManager } from './workspace-manager.js';
 import { inferLayerForFile } from './worktree-service.js';
 
-export interface ActivityReportRequest extends ActivityInput {
+export interface ActivityReportRequest {
+  readonly sessionId: string;
+  readonly actor: string;
+  readonly kind?: ActivityKind;
+  readonly file?: string | null;
+  readonly phase?: ActivityPhase;
+  readonly tool?: string | null;
+  readonly ttlMs?: number;
+  readonly worktree?: ActivityWorktreeOrigin | null;
+  readonly stage?: AgentWorkStage;
+  readonly summary?: string | null;
+  readonly targets?: readonly string[] | null;
+  readonly test?: AgentTestProgress | null;
+  readonly proposalId?: string | null;
+  readonly action?: AgentActionEvent | null;
   /** 精准路由到某标签；优先于 root / 文件前缀匹配。 */
   readonly tabId?: string | null;
   /** 可选项目根：相对 file 用它匹配同根标签。 */
@@ -26,12 +53,12 @@ export interface ActivityHubOptions {
 
 export interface ActivityHubEvent {
   readonly tabId: string;
-  readonly snapshot: ActivitySnapshot;
+  readonly snapshot: ActivitySnapshotWithWork;
 }
 
 export interface ActivityHubReportResult {
   readonly tabIds: readonly string[];
-  readonly snapshots: Readonly<Record<string, ActivitySnapshot>>;
+  readonly snapshots: Readonly<Record<string, ActivitySnapshotWithWork>>;
 }
 
 export interface TabActivitySummary {
@@ -45,16 +72,31 @@ export interface TabActivitySummary {
 
 interface TabEntry {
   readonly tracker: ActivityTracker;
+  readonly workTracker: AgentWorkTracker;
   readonly rootKey: string;
   readonly worktreeRootKey: string | null;
   readonly commonDirKey: string | null;
   readonly subpath: string;
   readonly detachRuntime: () => void;
   readonly detachTracker: () => void;
+  readonly detachWork: () => void;
 }
 
-function emptySnapshot(): ActivitySnapshot {
+function emptySnapshot(): ActivitySnapshotWithWork {
   return { leases: [], conflicts: [], recent: [] };
+}
+
+function isLeaseRequest(input: ActivityReportRequest): input is ActivityReportRequest & {
+  readonly file: string;
+  readonly phase: ActivityPhase;
+} {
+  return typeof input.file === 'string' && input.file.trim() !== '' && typeof input.phase === 'string';
+}
+
+function isWorkRequest(input: ActivityReportRequest): input is ActivityReportRequest & {
+  readonly stage: AgentWorkStage;
+} {
+  return typeof input.stage === 'string';
 }
 
 function containsPath(rootKey: string, fileKey: string): boolean {
@@ -83,15 +125,13 @@ export class ActivityHub {
 
   report(input: ActivityReportRequest): ActivityHubReportResult {
     const tabIds: string[] = [];
-    const snapshots: Record<string, ActivitySnapshot> = {};
+    const snapshots: Record<string, ActivitySnapshotWithWork> = {};
     const explicitTabId = typeof input.tabId === 'string' && input.tabId !== '' ? input.tabId : null;
     const rootKey =
       typeof input.root === 'string' && input.root.trim() !== '' ? normalizeRoot(input.root) : null;
-    const absFile = isAbsolute(input.file)
-      ? resolve(input.file)
-      : typeof input.root === 'string' && input.root.trim() !== ''
-        ? resolve(input.root, input.file)
-        : null;
+    const rawFile = typeof input.file === 'string' && input.file.trim() !== '' ? input.file : null;
+    const absFile = rawFile === null ? null : isAbsolute(rawFile) ? resolve(rawFile)
+      : typeof input.root === 'string' && input.root.trim() !== '' ? resolve(input.root, rawFile) : null;
     const fileKey = absFile === null ? null : normalizeRoot(absFile);
     const directIds = new Set<string>();
     if (explicitTabId !== null) {
@@ -106,7 +146,10 @@ export class ActivityHub {
     for (const tabId of directIds) {
       const entry = this.entries.get(tabId);
       if (entry === undefined) continue;
-      snapshots[tabId] = entry.tracker.report(this.payloadOf(input, input.file));
+      if (isLeaseRequest(input)) entry.tracker.report(this.payloadOf(input, input.file));
+      if (isWorkRequest(input)) entry.workTracker.report(this.workPayloadOf(input, rawFile));
+      if (!isLeaseRequest(input) && !isWorkRequest(input)) continue;
+      snapshots[tabId] = this.mergedSnapshot(entry);
       tabIds.push(tabId);
     }
 
@@ -127,16 +170,30 @@ export class ActivityHub {
             const mappedRel = entry.subpath === '' ? fileRel : fileRel.slice(entry.subpath.length + 1);
             const mappedRoot =
               entry.subpath === '' ? srcInfo.worktreeRoot : resolve(srcInfo.worktreeRoot, entry.subpath);
-            const payload: ActivityInput = {
-              ...this.payloadOf(input, mappedRel),
-              worktree: {
-                name: srcInfo.name,
-                branch: srcInfo.branch,
-                worktreeRoot: srcInfo.worktreeRoot,
-                mappedRoot,
-              },
+            const worktree: ActivityWorktreeOrigin = {
+              name: srcInfo.name,
+              branch: srcInfo.branch,
+              worktreeRoot: srcInfo.worktreeRoot,
+              mappedRoot,
             };
-            snapshots[tabId] = entry.tracker.report(payload);
+            if (isLeaseRequest(input)) {
+              entry.tracker.report({ ...this.payloadOf(input, mappedRel), worktree });
+            }
+            if (isWorkRequest(input)) {
+              entry.workTracker.report({
+                ...this.workPayloadOf(input, mappedRel),
+                ...(input.targets === undefined || input.targets === null
+                  ? {}
+                  : {
+                      targets: input.targets.map((raw) =>
+                        mapWorktreeTarget(raw, input.root ?? srcInfo.worktreeRoot, srcInfo.worktreeRoot, entry.subpath),
+                      ),
+                    }),
+                worktree,
+              });
+            }
+            if (!isLeaseRequest(input) && !isWorkRequest(input)) continue;
+            snapshots[tabId] = this.mergedSnapshot(entry);
             tabIds.push(tabId);
           }
         }
@@ -145,9 +202,10 @@ export class ActivityHub {
     return { tabIds, snapshots };
   }
 
-  snapshotFor(tabId: string | null): ActivitySnapshot {
+  snapshotFor(tabId: string | null): ActivitySnapshotWithWork {
     if (tabId === null) return emptySnapshot();
-    return this.entries.get(tabId)?.tracker.snapshot() ?? emptySnapshot();
+    const entry = this.entries.get(tabId);
+    return entry === undefined ? emptySnapshot() : this.mergedSnapshot(entry);
   }
 
   tabSummaries(): Record<string, TabActivitySummary> {
@@ -195,7 +253,7 @@ export class ActivityHub {
   activeTimerCount(): number {
     let count = 0;
     for (const entry of this.entries.values()) {
-      if (entry.tracker.hasActiveTimer()) count += 1;
+      if (entry.tracker.hasActiveTimer() || entry.workTracker.hasActiveTimer()) count += 1;
     }
     return count;
   }
@@ -208,11 +266,29 @@ export class ActivityHub {
     this.summaryListeners.clear();
   }
 
-  private payloadOf(input: ActivityInput, file: string): ActivityInput {
+  private mergedSnapshot(entry: TabEntry): ActivitySnapshotWithWork {
+    const base = entry.tracker.snapshot();
+    const work = entry.workTracker.snapshot();
+    return work.length === 0 ? base : { ...base, work };
+  }
+
+  private workPayloadOf(input: ActivityReportRequest, file: string | null | undefined): AgentWorkInput {
+    const { sessionId, actor, kind, summary, targets, test, proposalId, action, ttlMs } = input;
+    return { sessionId, actor, ...(kind === undefined ? {} : { kind }), stage: input.stage as AgentWorkStage,
+      ...(summary === undefined ? {} : { summary }), ...(file === undefined || file === null ? {} : { file }),
+      ...(targets === undefined ? {} : { targets }), ...(test === undefined ? {} : { test }),
+      ...(proposalId === undefined ? {} : { proposalId }), ...(action === undefined ? {} : { action }),
+      ...(ttlMs === undefined ? {} : { ttlMs }) };
+  }
+
+  private payloadOf(
+    input: ActivityReportRequest & { readonly phase: ActivityPhase; readonly file: string },
+    file: string,
+  ): ActivityInput {
     return {
       sessionId: input.sessionId,
       actor: input.actor,
-      kind: input.kind,
+      kind: input.kind ?? 'agent',
       file,
       phase: input.phase,
       ...(input.tool === undefined ? {} : { tool: input.tool }),
@@ -242,21 +318,29 @@ export class ActivityHub {
       layerOf: (file) => inferLayerForFile(file, runtime),
       ...(this.coalesceMs === undefined ? {} : { coalesceMs: this.coalesceMs }),
     });
+    const workTracker = new AgentWorkTracker({
+      root: runtime.root,
+      ...(this.coalesceMs === undefined ? {} : { coalesceMs: this.coalesceMs }),
+    });
     const detachRuntime = runtime.onDiskChanges((paths) => {
       tracker.recordDiskChanges(paths);
     });
-    const detachTracker = tracker.onSnapshot((snapshot) => {
-      this.emit(tabId, snapshot);
+    const emitActivity = (): void => {
+      this.emit(tabId, this.mergedSnapshots(tracker, workTracker));
       this.publishSummaries();
-    });
+    };
+    const detachTracker = tracker.onSnapshot(emitActivity);
+    const detachWork = workTracker.onSnapshot(emitActivity);
     this.entries.set(tabId, {
       tracker,
+      workTracker,
       rootKey: normalizeRoot(runtime.root),
       worktreeRootKey: info === null ? null : normalizeRoot(info.worktreeRoot),
       commonDirKey: info === null ? null : normalizeRoot(info.commonDir),
       subpath,
       detachRuntime,
       detachTracker,
+      detachWork,
     });
   }
 
@@ -264,7 +348,9 @@ export class ActivityHub {
     this.entries.delete(tabId);
     entry.detachRuntime();
     entry.detachTracker();
+    entry.detachWork();
     entry.tracker.dispose();
+    entry.workTracker.dispose();
     this.publishSummaries();
   }
 
@@ -287,7 +373,13 @@ export class ActivityHub {
     }
   }
 
-  private emit(tabId: string, snapshot: ActivitySnapshot): void {
+  private mergedSnapshots(tracker: ActivityTracker, workTracker: AgentWorkTracker): ActivitySnapshotWithWork {
+    const base = tracker.snapshot();
+    const work = workTracker.snapshot();
+    return work.length === 0 ? base : { ...base, work };
+  }
+
+  private emit(tabId: string, snapshot: ActivitySnapshotWithWork): void {
     for (const listener of [...this.listeners]) {
       try {
         listener({ tabId, snapshot });

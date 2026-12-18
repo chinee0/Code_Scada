@@ -11,6 +11,7 @@
 
 import type { GraphModel, GraphNode } from './model';
 import type { EdgeRoute, Point } from './layout';
+import { DIR_MAX_DEPTH, DIR_TONE_COUNT } from './styles';
 
 export interface NodeDimensions {
   readonly w: number;
@@ -38,8 +39,9 @@ export function containerIds(graph: GraphModel): Set<string> {
   return ids;
 }
 
-function classesFor(node: GraphNode, selected: boolean): string {
+function classesFor(node: GraphNode, selected: boolean, extra: readonly string[] = []): string {
   const classes = [`kind-${node.kind}`];
+  for (const name of extra) classes.push(name);
   if (node.signal !== 'normal') classes.push(`signal-${node.signal}`);
   // `plan-*` 与 `signal-*` 并存是正常的（拟增同时是本次新增）；谁赢由 styles.ts 的顺序决定。
   if (node.planStatus !== undefined) classes.push(`plan-${node.planStatus}`);
@@ -55,11 +57,45 @@ export function buildElements(
   routes: Readonly<Record<string, EdgeRoute>> = {},
 ): CyElement[] {
   const containers = containerIds(graph);
-  const depthOf = (node: GraphNode): number => {
-    if (node.parent === null) return 0;
-    return containers.has(node.parent) ? 1 + (node.parent.startsWith('layer:') ? 1 : 2) : 1;
+  const byId = new Map(graph.nodes.map((node) => [node.id, node] as const));
+  const depths = new Map<string, number>();
+  const depthOf = (node: GraphNode, seen: Set<string>): number => {
+    const cached = depths.get(node.id);
+    if (cached !== undefined) return cached;
+    if (node.parent === null || seen.has(node.id)) return 0;
+    const parent = byId.get(node.parent);
+    if (parent === undefined) return 0;
+    seen.add(node.id);
+    const value = 1 + depthOf(parent, seen);
+    depths.set(node.id, value);
+    return value;
   };
-  const ordered = [...graph.nodes].sort((a, b) => depthOf(a) - depthOf(b));
+  const ordered = [...graph.nodes].sort(
+    (a, b) =>
+      depthOf(a, new Set()) - depthOf(b, new Set()) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
+
+  // 包裹块结构色：depth=1 的顶层兄弟按稳定 ID 次序分 6 个色相，子目录继承色相只升深度。
+  const topTones = new Map<string, number>();
+  graph.nodes
+    .filter((node) => node.kind === 'dir' && node.parent === null)
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .forEach((node, index) => topTones.set(node.id, index % DIR_TONE_COUNT));
+  const containerClasses = new Map<string, readonly string[]>();
+  for (const node of graph.nodes) {
+    if (node.kind !== 'dir') continue;
+    let top = node;
+    const seen = new Set<string>();
+    while (top.parent !== null && !seen.has(top.id)) {
+      seen.add(top.id);
+      const parent = byId.get(top.parent);
+      if (parent === undefined) break;
+      top = parent;
+    }
+    const tone = topTones.get(top.id) ?? 0;
+    const depth = Math.min(DIR_MAX_DEPTH, Math.max(1, depthOf(node, new Set()) + 1));
+    containerClasses.set(node.id, [`dir-depth-${depth}`, `dir-tone-${tone}`]);
+  }
 
   const elements: CyElement[] = [];
   for (const node of ordered) {
@@ -78,7 +114,7 @@ export function buildElements(
       // 容器不设坐标：位置与尺寸由 Cytoscape 依子节点自动撑开。
       // 非容器（L1 的层 / L2-ALL 的文件）必须拿到坐标。
       ...(isContainer ? {} : position === undefined ? {} : { position }),
-      classes: classesFor(node, node.id === selectedId),
+      classes: classesFor(node, node.id === selectedId, containerClasses.get(node.id) ?? []),
     });
   }
 

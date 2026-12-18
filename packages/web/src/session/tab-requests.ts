@@ -100,7 +100,12 @@ export async function loadTabActivity(tabId: string): Promise<ApiActivitySnapsho
     ) {
       return EMPTY_ACTIVITY;
     }
-    return { leases: body.leases, conflicts: body.conflicts, recent: body.recent };
+    return {
+      leases: body.leases,
+      conflicts: body.conflicts,
+      recent: body.recent,
+      ...(Array.isArray(body.work) ? { work: body.work } : {}),
+    };
   } catch {
     return EMPTY_ACTIVITY;
   }

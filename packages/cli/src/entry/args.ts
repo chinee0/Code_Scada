@@ -23,6 +23,8 @@ const BOOLEAN_FLAGS: ReadonlySet<string> = new Set([
   'include-external',
   'no-header',
   'no-activate',
+  'full',
+  'include-raw',
   'open',
   'no-open',
   'current',

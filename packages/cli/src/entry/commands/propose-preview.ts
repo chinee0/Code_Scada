@@ -6,6 +6,7 @@
 import type { ArchitectureProposal, ProposalEvaluation, ProposalProgress } from '@code-scada/core';
 
 import type { DeliveryResult } from '../../session/proposal-delivery.js';
+import { summarizeProposal } from '../../session/proposal-summary.js';
 import type { ProposeContext } from '../../session/state-summary.js';
 
 /** 本模块只关心这三块；在线/离线两条路的响应形状相同。 */
@@ -23,11 +24,17 @@ export interface FullPreview extends PreviewPayload {
 export interface PreviewPrintOptions {
   readonly json: boolean;
   readonly activate: boolean;
+  /** 仅 --json 生效：显式 opt-in 才输出旧版完整 {proposal,evaluation,progress,context,delivery}。 */
+  readonly full?: boolean | undefined;
 }
 
 export function printPreview(payload: FullPreview, options: PreviewPrintOptions): void {
   if (options.json) {
-    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+    const output =
+      options.full === true
+        ? payload
+        : { ...summarizeProposal(payload), context: payload.context, delivery: payload.delivery };
+    process.stdout.write(`${JSON.stringify(output, null, 2)}\n`);
     return;
   }
 

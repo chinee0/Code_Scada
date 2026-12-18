@@ -8,6 +8,7 @@
 
 import type {
   DeclKind,
+  ResolvedDisplayConfig,
   ResolvedConfig,
   ScadaConfigInput,
 } from './types.js';
@@ -33,6 +34,85 @@ function asStringArray(value: unknown, where: string): readonly string[] {
   return value as readonly string[];
 }
 
+function normalizeDisplayPath(value: unknown, where: string): string {
+  if (typeof value !== 'string') throw new ConfigError(`${where} 必须是字符串路径`);
+  const posix = value
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+/, '')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/g, '');
+  if (posix === '' || posix.startsWith('/') || /^[A-Za-z]:\//.test(posix)) {
+    throw new ConfigError(`${where} 必须是非空的仓库相对目录路径`);
+  }
+  if (posix.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')) {
+    throw new ConfigError(`${where} 不得包含空段、. 或 ..：${value}`);
+  }
+  return posix;
+}
+
+/** 解析可选 `display.groups`（独立展示分组；缺省/null/空组=null → 自动目录树）。 */
+function resolveDisplay(raw: unknown): ResolvedDisplayConfig | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new ConfigError('display 必须是 { groups: [...] } 对象');
+  }
+  const rawGroups = (raw as Record<string, unknown>)['groups'];
+  if (rawGroups === undefined || rawGroups === null) return null;
+  if (!Array.isArray(rawGroups)) throw new ConfigError('display.groups 必须是数组');
+  if (rawGroups.length === 0) return null;
+
+  const pathOwners = new Map<string, string>();
+  const groups = rawGroups.map((entry, index) => {
+    const where = `display.groups[${index}]`;
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      throw new ConfigError(`${where} 必须是对象`);
+    }
+    const record = entry as Record<string, unknown>;
+    const name = typeof record['name'] === 'string' ? record['name'].trim() : '';
+    if (name === '') throw new ConfigError(`${where}.name 必须是非空字符串`);
+    const rawParent = record['parent'];
+    if (rawParent !== undefined && rawParent !== null && typeof rawParent !== 'string') {
+      throw new ConfigError(`${where}.parent 必须是字符串或 null`);
+    }
+    const parent = typeof rawParent === 'string' && rawParent.trim() !== '' ? rawParent.trim() : null;
+    const rawPaths = record['paths'];
+    if (rawPaths !== undefined && rawPaths !== null && !Array.isArray(rawPaths)) {
+      throw new ConfigError(`${where}.paths 必须是目录前缀字符串数组`);
+    }
+    const paths: string[] = [];
+    for (const item of (rawPaths as readonly unknown[] | undefined) ?? []) {
+      const path = normalizeDisplayPath(item, `${where}.paths`);
+      const owner = pathOwners.get(path);
+      if (owner !== undefined) {
+        throw new ConfigError(`${where}.paths 前缀 ${path} 与展示组 ${owner} 重复`);
+      }
+      pathOwners.set(path, name);
+      paths.push(path);
+    }
+    return { name, parent, paths: paths.sort() };
+  });
+  const byName = new Map<string, ResolvedDisplayConfig['groups'][number]>();
+  for (const group of groups) {
+    if (byName.has(group.name)) throw new ConfigError(`display.groups 的 name 重复：${group.name}`);
+    byName.set(group.name, group);
+  }
+  for (const group of groups) {
+    if (group.parent === null) continue;
+    if (!byName.has(group.parent)) {
+      throw new ConfigError(`display.groups.${group.name}.parent 引用未知组：${group.parent}`);
+    }
+    const seen = new Set<string>([group.name]);
+    let current: string | null = group.parent;
+    while (current !== null) {
+      if (seen.has(current)) throw new ConfigError(`display.groups 存在父子环：${group.name}`);
+      seen.add(current);
+      current = byName.get(current)?.parent ?? null;
+    }
+  }
+  return { groups: groups.sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)) };
+}
+
 /**
  * 补默认值。
  *
@@ -44,6 +124,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
   if (input === null || input === undefined) {
     return {
       layers: null,
+      display: null,
       allowed: null,
       forbidden: [],
       noCycles: true,
@@ -70,6 +151,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
     }
     layers = normalized;
   }
+  const display = resolveDisplay(input.display);
 
   const rules = input.rules ?? {};
   if (typeof rules !== 'object' || rules === null) {
@@ -199,6 +281,7 @@ export function resolveConfig(input?: ScadaConfigInput | null): ResolvedConfig {
 
   return {
     layers,
+    display,
     allowed,
     forbidden,
     noCycles,

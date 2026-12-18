@@ -60,6 +60,7 @@ export interface ProposalSessionDeps {
   readonly snapshot: () => Snapshot;
   readonly config: () => ResolvedConfig;
   readonly delta: () => StructuralDelta;
+  readonly samplingInclude?: (() => readonly string[] | undefined) | undefined;
   /** 任何增/改/删/激活/退出后通知编排器广播最新状态。 */
   readonly onChanged: () => void;
 }
@@ -205,7 +206,9 @@ export class ProposalSession {
   }
 
   evaluate(id: string): ProposalEvaluation {
-    return evaluateProposal(this.deps.snapshot(), this.deps.config(), this.require(id));
+    return evaluateProposal(this.deps.snapshot(), this.deps.config(), this.require(id), {
+      samplingInclude: this.deps.samplingInclude?.(),
+    });
   }
 
   progress(id: string): ProposalProgress {
@@ -225,7 +228,9 @@ export class ProposalSession {
   private view(proposal: ArchitectureProposal): ActiveProposalState {
     return {
       proposal,
-      evaluation: evaluateProposal(this.deps.snapshot(), this.deps.config(), proposal),
+      evaluation: evaluateProposal(this.deps.snapshot(), this.deps.config(), proposal, {
+        samplingInclude: this.deps.samplingInclude?.(),
+      }),
       progress: computeProposalProgress(this.deps.snapshot(), proposal, this.deps.delta()),
     };
   }

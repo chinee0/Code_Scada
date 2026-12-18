@@ -39,6 +39,8 @@ export interface ProposeOptions {
   readonly deliver: string | null;
   readonly activate: boolean;
   readonly json: boolean;
+  /** --json 默认紧凑摘要；显式 --full / --include-raw 才回传完整 evaluation。 */
+  readonly full?: boolean | undefined;
   readonly includeTests: boolean | null;
   readonly configPath: string | null;
   readonly scope: readonly string[];

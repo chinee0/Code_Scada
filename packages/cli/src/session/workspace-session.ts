@@ -104,6 +104,7 @@ export class WorkspaceRuntime {
       snapshot: () => this.current,
       config: () => this.config.resolved,
       delta: () => this.delta,
+      samplingInclude: () => this.sampling.include,
       onChanged: () => this.emit(),
     });
   }
@@ -223,7 +224,7 @@ export class WorkspaceRuntime {
   /** 用新快照替换当前态，并重算投影/告警。 */
   private applySnapshot(snapshot: Snapshot): void {
     this.current = snapshot;
-    const derived = analyzeSnapshot(snapshot, this.config.resolved);
+    const derived = analyzeSnapshot(snapshot, this.config.resolved, { samplingInclude: this.sampling.include });
     this.projection = derived.projection;
     this.alerts = derived.alerts;
     this.diagnostics = [
@@ -232,7 +233,7 @@ export class WorkspaceRuntime {
     ];
   }
   private derive(snapshot: Snapshot): { projection: LayerProjection; alerts: readonly Alert[] } {
-    return analyzeSnapshot(snapshot, this.config.resolved);
+    return analyzeSnapshot(snapshot, this.config.resolved, { samplingInclude: this.sampling.include });
   }
   private computeDelta(): void {
     this.delta = diffSnapshots(this.baselineSnapshot, this.current, {

@@ -25,7 +25,7 @@ import { diffSnapshots } from './delta/diff.js';
 import { applyProposal } from './delta/proposal.js';
 import type { MermaidProposalOverlay } from './model/mermaid.js';
 import type { ArchitectureProposal, ProposalEvaluation } from './model/proposal.js';
-import type { Alert, LayerProjection, ResolvedConfig, Snapshot, StructuralDelta } from './model/types.js';
+import type { Alert, DisplayTreeOptions, LayerProjection, ResolvedConfig, Snapshot, StructuralDelta } from './model/types.js';
 
 /* ---- 契约类型（model） ---- */
 export type {
@@ -36,6 +36,11 @@ export type {
   CycleChange,
   DeclChange,
   DeclKind,
+  DisplayConfigInput,
+  DisplayGroupInput,
+  DisplayNode,
+  DisplayTree,
+  DisplayTreeOptions,
   EdgeChange,
   EdgeType,
   FileChanges,
@@ -46,6 +51,8 @@ export type {
   ProjectedLayer,
   PythonResolveOptions,
   RefLabel,
+  ResolvedDisplayConfig,
+  ResolvedDisplayGroup,
   ResolvedConfig,
   ScadaConfigInput,
   Snapshot,
@@ -95,6 +102,7 @@ export type { SnapshotOptions, UpdateResult } from './extract/builder.js';
 
 /* ---- 分析（analyze） ---- */
 export { ROOT_LAYER, UNLAYERED, projectLayers } from './analyze/projector.js';
+export { buildDisplayTree } from './analyze/display-tree.js';
 export { detectCycles, findStronglyConnectedComponents } from './analyze/cycles.js';
 export type { DetectedCycle, RuntimeEdge, CycleInput } from './analyze/cycles.js';
 export { alertsOfRule, evaluateAlerts, redAlerts } from './analyze/alert.js';
@@ -160,8 +168,9 @@ export function evaluateProposal(
   snapshot: Snapshot,
   config: ResolvedConfig,
   proposal: ArchitectureProposal,
+  projectionOptions: DisplayTreeOptions = {},
 ): ProposalEvaluation {
-  const realProjection: LayerProjection = projectLayers(snapshot, config);
+  const realProjection: LayerProjection = projectLayers(snapshot, config, projectionOptions);
   const realAlerts: readonly Alert[] = evaluateAlerts({
     snapshot,
     projection: realProjection,
@@ -169,7 +178,7 @@ export function evaluateProposal(
   });
 
   const applied = applyProposal(snapshot, proposal);
-  const virtualProjection = projectLayers(applied.snapshot, config);
+  const virtualProjection = projectLayers(applied.snapshot, config, projectionOptions);
   const virtualAlerts = evaluateAlerts({
     snapshot: applied.snapshot,
     projection: virtualProjection,

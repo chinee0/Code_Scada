@@ -252,4 +252,42 @@ describe('ActivityStore · 实时帧与 HTTP 水合门禁（v0.9-B.1）', () => 
     expect(store.getSnapshot()).toBe(snap);
     expect(store.getSnapshot().leases.map((lease) => lease.sessionId)).toEqual(['s2']);
   });
+
+  it('只有 Agent work 状态（无文件 lease）也是非空快照：实时帧/水合都会通知，清空恢复 EMPTY', () => {
+    const workOnly: ApiActivitySnapshot = {
+      leases: [],
+      conflicts: [],
+      recent: [],
+      work: [
+        {
+          sessionId: 'think-1',
+          actor: '思考 Agent',
+          kind: 'agent',
+          stage: 'thinking',
+          summary: '确认根画框颜色来源',
+          file: null,
+          targets: ['src/a.ts'],
+          test: null,
+          proposalId: null,
+          updatedAtMs: 1,
+          expiresAtMs: 999999,
+        },
+      ],
+    };
+    const store = new ActivityStore();
+    store.setTab('tab-1');
+    let notifications = 0;
+    const off = store.subscribe(() => {
+      notifications += 1;
+    });
+    store.applyFrame('tab-1', workOnly);
+    expect(store.getSnapshot()).toBe(workOnly);
+    expect(notifications).toBe(1);
+    store.applyInitial('tab-1', EMPTY_ACTIVITY);
+    expect(store.getSnapshot()).toBe(workOnly);
+    store.applyFrame('tab-1', EMPTY_ACTIVITY);
+    expect(store.getSnapshot()).toBe(EMPTY_ACTIVITY);
+    expect(notifications).toBe(2);
+    off();
+  });
 });

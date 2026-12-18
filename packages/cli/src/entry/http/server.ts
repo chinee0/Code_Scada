@@ -137,7 +137,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
     const targetTab = bound ?? manager.activeTabId;
     if (targetTab !== null && manager.runtimeFor(targetTab) !== null) {
       const snapshot = activityHub.snapshotFor(targetTab);
-      if (snapshot.leases.length > 0 || snapshot.recent.length > 0) {
+      if (snapshot.leases.length > 0 || snapshot.recent.length > 0 || (snapshot.work?.length ?? 0) > 0) {
         sendTo(socket, { type: 'activity', tabId: targetTab, ...snapshot });
       }
     }
@@ -154,7 +154,7 @@ export async function startServer(options: ServerOptions): Promise<ServerHandle>
         lastActiveTabId = event.activeTabId;
         if (event.activeTabId !== null) {
           const snapshot = activityHub.snapshotFor(event.activeTabId);
-          if (snapshot.leases.length > 0 || snapshot.recent.length > 0) {
+          if (snapshot.leases.length > 0 || snapshot.recent.length > 0 || (snapshot.work?.length ?? 0) > 0) {
             const frame = { type: 'activity', tabId: event.activeTabId, ...snapshot };
             for (const [socket, bound] of bindings) if (bound === null) sendTo(socket, frame);
           }

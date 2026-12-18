@@ -517,8 +517,8 @@ describe('v0.8-A 验收 3：独立观察实例 + 只读 403', () => {
   });
 });
 
-describe('v0.8-A 验收 4：propose --json 自包含 + 纯 modifyFiles 提示', () => {
-  it('本地默认零抢占：JSON 含 proposal/evaluation/progress/context/delivery', async () => {
+describe('v0.8-A 验收 4：propose --json 摘要自包含 + 纯 modifyFiles 提示', () => {
+  it('本地默认零抢占：JSON 摘要含 proposal/delta/progress/context/delivery 且无 raw evaluation', async () => {
     const file = join(base, 'proposal-a.json');
     writeFileSync(file, JSON.stringify(PROPOSAL_A, null, 2), 'utf8');
     const capture = captureStdout(() =>
@@ -542,8 +542,12 @@ describe('v0.8-A 验收 4：propose --json 自包含 + 纯 modifyFiles 提示', 
     expect(code).toBe(0);
     const payload = JSON.parse(text) as {
       proposal: { id: string };
-      evaluation: { delta: { summary: string } };
+      delta: { summary: string };
       progress: { total: number };
+      virtualAlertsByRule: Record<string, number>;
+      warnings: string[];
+      annotations: { fileStatus: Record<string, string> };
+      evaluation?: unknown;
       context: {
         root: string;
         configSource: string | null;
@@ -554,7 +558,11 @@ describe('v0.8-A 验收 4：propose --json 自包含 + 纯 modifyFiles 提示', 
       delivery: { target: string; delivered: boolean; desktopActiveUnchanged: boolean };
     };
     expect(payload.proposal.id).toBe('timeline-v0.2-web');
-    expect(payload.evaluation.delta.summary).not.toBe('');
+    expect(payload.delta.summary).not.toBe('');
+    expect(payload.evaluation).toBeUndefined();
+    expect(typeof payload.virtualAlertsByRule).toBe('object');
+    expect(Array.isArray(payload.warnings)).toBe(true);
+    expect(typeof payload.annotations.fileStatus).toBe('object');
     expect(payload.progress.total).toBeGreaterThan(0);
     expect(payload.context.root).toBe(resolve(repoA));
     expect(payload.context.sampling).toBeDefined();

@@ -43,6 +43,8 @@ export type {
   ApiAlert,
   ApiCommit,
   ApiDelta,
+  ApiDisplayNode,
+  ApiDisplayTree,
   ApiEdge,
   ApiFile,
   ApiJournalEntry,

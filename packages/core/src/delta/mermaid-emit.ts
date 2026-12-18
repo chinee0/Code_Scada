@@ -136,15 +136,27 @@ export function emitMermaid(
   lines.push(`flowchart ${options.direction}`);
 
   const byId = new Map(model.nodes.map((node) => [node.id, node] as const));
-  const inGroup = new Set<string>();
+  const groupById = new Map(model.groups.map((group) => [group.id, group] as const));
+  const childGroups = new Map<string | null, typeof model.groups[number][]>();
   for (const group of model.groups) {
-    lines.push(`  subgraph ${group.id}["${escapeLabel(group.label)}"]`);
+    const parent = group.parent !== null && groupById.has(group.parent) ? group.parent : null;
+    const bucket = childGroups.get(parent);
+    if (bucket === undefined) childGroups.set(parent, [group]);
+    else bucket.push(group);
+  }
+  const inGroup = new Set<string>();
+  const emitGroup = (group: (typeof model.groups)[number], indent: string): void => {
+    lines.push(`${indent}subgraph ${group.id}["${escapeLabel(group.label)}"]`);
     for (const id of group.nodes) {
       inGroup.add(id);
       const node = byId.get(id);
-      if (node !== undefined) lines.push(nodeLine(node.id, node.label, node.cls, '    '));
+      if (node !== undefined) lines.push(nodeLine(node.id, node.label, node.cls, `${indent}  `));
     }
-    lines.push('  end');
+    for (const child of childGroups.get(group.id) ?? []) emitGroup(child, `${indent}  `);
+    lines.push(`${indent}end`);
+  };
+  for (const group of childGroups.get(null) ?? []) {
+    emitGroup(group, '  ');
   }
   for (const node of model.nodes) {
     if (inGroup.has(node.id)) continue;

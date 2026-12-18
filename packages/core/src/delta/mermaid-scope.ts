@@ -19,7 +19,7 @@ import type {
   ProposalEdgeStatus,
   ProposalNodeStatus,
 } from '../model/mermaid.js';
-import type { SnapshotEdge, StructuralDelta } from '../model/types.js';
+import type { DisplayNode, SnapshotEdge, StructuralDelta } from '../model/types.js';
 
 /** 边型：运行时 / 纯类型 / 拟增 / 拟删 / 违规（跨层禁向或成环）。 */
 export type EdgeKind = 'runtime' | 'typeOnly' | 'planAdd' | 'planRemove' | 'violation';
@@ -56,6 +56,8 @@ export interface ModelEdge {
 export interface ModelGroup {
   readonly id: string;
   readonly label: string;
+  /** 父展示组 ID（顶层组为 null）；嵌套 subgraph 的唯一依据。 */
+  readonly parent: string | null;
   readonly nodes: readonly string[];
 }
 
@@ -70,9 +72,14 @@ export interface MermaidModel {
   readonly fallbackNote: string | null;
 }
 
+export interface DraftGroup {
+  readonly label: string;
+  readonly parent: string | null;
+}
+
 export interface Draft {
   readonly nodes: Map<string, DraftNode>;
-  readonly groups: Map<string, string>;
+  readonly groups: Map<string, DraftGroup>;
   readonly edges: DraftEdge[];
   fallbackNote: string | null;
 }
@@ -91,6 +98,8 @@ export interface Scope {
   readonly changedLayers: ReadonlySet<string>;
   readonly redFiles: ReadonlySet<string>;
   readonly amberFiles: ReadonlySet<string>;
+  readonly displayNodes: ReadonlyMap<string, DisplayNode>;
+  readonly displayRoot: string | null;
   readonly planFiles: ReadonlyMap<string, ProposalNodeStatus>;
   readonly planEdges: ReadonlyMap<string, ProposalEdgeStatus>;
   readonly violations: ReadonlySet<string>;
@@ -121,6 +130,33 @@ export function rankOf(cls: string): number {
 
 function emptyDraft(): Draft {
   return { nodes: new Map(), groups: new Map(), edges: [], fallbackNote: null };
+}
+
+/**
+ * 把一个节点登记进展示组及其全部祖先组。
+ * key 用 DisplayTree 的稳定 `dir:` ID，label/parent 取展示树，保证与画布同一口径。
+ */
+export function useDisplayGroup(scope: Scope, nodeId: string | null): string {
+  if (nodeId === null || nodeId === scope.displayRoot) return '';
+  const chain: DisplayNode[] = [];
+  const seen = new Set<string>();
+  let current = scope.displayNodes.get(nodeId);
+  while (current !== undefined && current.id !== scope.displayRoot && !seen.has(current.id)) {
+    seen.add(current.id);
+    chain.unshift(current);
+    current =
+      current.parent === null || current.parent === scope.displayRoot
+        ? undefined
+        : scope.displayNodes.get(current.parent);
+  }
+  if (chain.length === 0) return '';
+  for (const node of chain) {
+    const parent = node.parent === scope.displayRoot ? null : node.parent;
+    if (!scope.draft.groups.has(node.id)) {
+      scope.draft.groups.set(node.id, { label: node.label, parent });
+    }
+  }
+  return nodeId;
 }
 
 /** 告警/异变/拟修改三路事实一次性索引好，后面各档粒度只查表。 */
@@ -200,6 +236,8 @@ export function createScope(input: MermaidInput, options: MermaidOptions): Scope
     layerPairs,
     layerRed,
     layerAmber,
+    displayNodes: new Map(input.projection.display.nodes.map((node) => [node.id, node])),
+    displayRoot: input.projection.display.root,
     draft: emptyDraft(),
   };
 }
@@ -207,7 +245,9 @@ export function createScope(input: MermaidInput, options: MermaidOptions): Scope
 export function addNode(scope: Scope, node: DraftNode): void {
   if (scope.draft.nodes.has(node.key)) return;
   scope.draft.nodes.set(node.key, node);
-  if (node.group !== '') scope.draft.groups.set(node.group, node.group);
+  if (node.group !== '' && !scope.draft.groups.has(node.group)) {
+    scope.draft.groups.set(node.group, { label: node.group, parent: null });
+  }
 }
 
 export function addEdge(scope: Scope, edge: DraftEdge): void {
@@ -260,18 +300,47 @@ export function finalize(scope: Scope): MermaidModel {
     nodes.push({ id, label: node.label, cls: node.cls, group: node.group });
   });
 
+  const activeKeys = new Set<string>();
+  for (const node of nodes) {
+    let key = node.group;
+    const seenKeys = new Set<string>();
+    while (key !== '' && !seenKeys.has(key)) {
+      seenKeys.add(key);
+      const group = draft.groups.get(key);
+      if (group === undefined) break;
+      activeKeys.add(key);
+      key = group.parent ?? '';
+    }
+  }
+  const depthOfGroup = (key: string, seen: Set<string> = new Set()): number => {
+    if (seen.has(key)) return 0;
+    const parent = draft.groups.get(key)?.parent ?? null;
+    if (parent === null || !activeKeys.has(parent)) return 0;
+    seen.add(key);
+    return 1 + depthOfGroup(parent, seen);
+  };
+  const sortedKeys = [...activeKeys].sort(
+    (left, right) => depthOfGroup(left) - depthOfGroup(right) || compareStrings(left, right),
+  );
+  const groupIdByKey = new Map<string, string>();
+  for (const key of sortedKeys) groupIdByKey.set(key, `sg${groupIdByKey.size + 1}`);
   const grouped = new Map<string, string[]>();
   for (const node of nodes) {
-    if (node.group === '') continue;
+    if (node.group === '' || !groupIdByKey.has(node.group)) continue;
     const list = grouped.get(node.group);
     if (list === undefined) grouped.set(node.group, [node.id]);
     else list.push(node.id);
   }
-  const groups: ModelGroup[] = [...grouped.entries()].map(([label, ids], index) => ({
-    id: `sg${index + 1}`,
-    label: draft.groups.get(label) ?? label,
-    nodes: ids,
-  }));
+  const groups: ModelGroup[] = sortedKeys.map((key) => {
+    const group = draft.groups.get(key);
+    const parentKey = group?.parent ?? null;
+    return {
+      id: groupIdByKey.get(key) ?? '',
+      label: group?.label ?? key,
+      parent: parentKey !== null && groupIdByKey.has(parentKey) ? (groupIdByKey.get(parentKey) ?? null) : null,
+      nodes: grouped.get(key) ?? [],
+    };
+  });
 
   const edges: ModelEdge[] = [];
   for (const edge of draft.edges) {

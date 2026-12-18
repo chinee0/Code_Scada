@@ -18,6 +18,7 @@ import {
 } from '@code-scada/core';
 import type {
   Alert,
+  DisplayTreeOptions,
   LanguageAdapter,
   LayerProjection,
   PathMapping,
@@ -279,8 +280,9 @@ export function scanWorkspace(input: WorkspaceScanInput): WorkspaceScan {
 export function analyzeSnapshot(
   snapshot: Snapshot,
   config: ResolvedConfig,
+  options: DisplayTreeOptions = {},
 ): { projection: LayerProjection; alerts: readonly Alert[] } {
-  const projection = projectLayers(snapshot, config);
+  const projection = projectLayers(snapshot, config, options);
   return { projection, alerts: evaluateAlerts({ snapshot, projection, config }) };
 }
 

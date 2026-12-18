@@ -238,14 +238,15 @@ describe('GET /api/export?format=mmd（Web 浮层的数据源）', () => {
     expect(await response.text()).toContain('flowchart');
   });
 
-  it('L2 指定层导出子图；includeHeader=0 时没有 %% 头', async () => {
+  it('L2 指定层导出；根画框不输出 subgraph，includeHeader=0 时没有 %% 头', async () => {
     const response = await fetch(
       `${handle?.url ?? ''}/api/export?format=mmd&level=L2&layer=src&includeHeader=0&meta=1`,
     );
     expect(response.status).toBe(200);
     const body = (await response.json()) as Record<string, unknown>;
     const code = String(body['code']);
-    expect(code).toContain('subgraph');
+    expect(code).not.toContain('subgraph');
+    expect(code).toContain('a.ts');
     expect(code.startsWith('flowchart')).toBe(true);
   });
 

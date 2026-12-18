@@ -22,9 +22,11 @@ import {
   keyOfModule,
   pairKey,
   rankOf,
+  useDisplayGroup,
 } from './mermaid-scope.js';
 
-function commonDir(paths: readonly string[]): string {
+/** 仅用于 L2 文件标签（保留相对层根短名的既有口径；不参与分组/容器计算）。 */
+function labelBase(paths: readonly string[]): string {
   let base = '';
   for (const path of paths) {
     const cut = path.lastIndexOf('/');
@@ -41,14 +43,48 @@ function commonDir(paths: readonly string[]): string {
   return base;
 }
 
+/**
+ * 文件 → 展示组：null = 无展示树/节点可归（走旧层分组），'' = 项目根画框下的顶层节点。
+ * 幽灵/边界文件按最长目录前缀回退；根画框本身不成为 subgraph。
+ */
+function displayGroupForPath(scope: Scope, path: string): string | null {
+  const tree = scope.input.projection.display;
+  if (tree.root === null) return null;
+  const direct = tree.fileParent[path];
+  if (direct !== undefined) {
+    return direct === tree.root ? '' : useDisplayGroup(scope, direct);
+  }
+  const posix = path.replace(/\\/g, '/');
+  let best: { readonly id: string; readonly length: number } | null = null;
+  for (const node of tree.nodes) {
+    if (node.id !== tree.root && (node.path === '' || posix === node.path || posix.startsWith(`${node.path}/`))) {
+      if (best === null || node.path.length > best.length) {
+        best = { id: node.id, length: node.path.length };
+      }
+    }
+  }
+  if (best !== null) return useDisplayGroup(scope, best.id);
+  const rootNode = scope.displayNodes.get(tree.root);
+  const underFrame =
+    rootNode !== undefined &&
+    (rootNode.path === '' || posix === rootNode.path || posix.startsWith(`${rootNode.path}/`));
+  return underFrame ? '' : null;
+}
+
+function displayGroupForLayer(scope: Scope, name: string): string {
+  const tree = scope.input.projection.display;
+  return useDisplayGroup(scope, tree.layerAnchor[name] ?? tree.root);
+}
+
 /** 拟删文件：虚拟快照里已经不存在，只能靠 overlay 的 `fileStatus` + `removedFileLayers` 补一个节点。 */
-function addProposalRemoved(scope: Scope, path: string, group: string): void {
+function addProposalRemoved(scope: Scope, path: string, group: string | null): void {
   const layer = scope.input.proposal?.removedFileLayers?.[path] ?? null;
+  const target = group === null ? (layer === null ? '（拟删）' : `拟删 · ${layer}`) : group;
   addNode(scope, {
     key: keyOfFile(path),
     label: `✕ ${path} [拟删]`,
     cls: 'planRemove',
-    group: group === '' ? (layer === null ? '（拟删）' : `拟删 · ${layer}`) : group,
+    group: target,
     rank: rankOf('planRemove'),
   });
 }
@@ -141,7 +177,7 @@ export function collectL1(scope: Scope): void {
       key: keyOfLayer(layer.name),
       label,
       cls,
-      group: '',
+      group: displayGroupForLayer(scope, layer.name),
       rank: rankOf(cls),
     });
   }
@@ -162,7 +198,7 @@ export function collectL1(scope: Scope): void {
   }
 }
 
-/** L2：目标层内部按子目录分包，并把跨界邻居作为"边界参考"补进来。 */
+/** L2：目标层内部按展示树目录分包，并把跨界邻居作为"边界参考"补进来。 */
 export function collectL2(scope: Scope): void {
   const layerName = scope.options.layer ?? '';
   const layer = scope.input.projection.layers.find((item) => item.name === layerName);
@@ -172,13 +208,11 @@ export function collectL2(scope: Scope): void {
   }
 
   const inner = new Set(layer.files);
-  const base = commonDir(layer.files);
   const included = new Set(inner);
+  const base = labelBase(layer.files);
   for (const path of layer.files) {
     const relative = base === '' ? path : path.slice(base.length + 1);
-    const cut = relative.lastIndexOf('/');
-    const subdir = cut === -1 ? '' : relative.slice(0, cut);
-    addFileNode(scope, path, subdir === '' ? '（层根）' : subdir, relative);
+    addFileNode(scope, path, displayGroupForPath(scope, path) ?? '（层根）', relative);
   }
 
   const boundary = new Set<string>();
@@ -199,7 +233,7 @@ export function collectL2(scope: Scope): void {
   // 拟删文件若原本属于该层，补一个 `✕ [拟删]` 节点，别让"这层少了什么"从图上消失。
   for (const path of removedOutsideSnapshot(scope)) {
     const owner = scope.input.proposal?.removedFileLayers?.[path] ?? null;
-    if (owner === layerName) addProposalRemoved(scope, path, '（层根）');
+    if (owner === layerName) addProposalRemoved(scope, path, displayGroupForPath(scope, path));
   }
 
   addFileEdges(scope, included);
@@ -226,7 +260,9 @@ export function collectImpact(scope: Scope): void {
   const included = new Set<string>();
   for (const path of seeds) {
     if (!scope.fileSet.has(path)) {
-      if (scope.planFiles.get(path) === 'plan-remove') addProposalRemoved(scope, path, '');
+      if (scope.planFiles.get(path) === 'plan-remove') {
+        addProposalRemoved(scope, path, displayGroupForPath(scope, path));
+      }
       else
         addNode(scope, {
           key: keyOfFile(path),
@@ -249,19 +285,22 @@ export function collectImpact(scope: Scope): void {
   }
 
   for (const path of [...included].sort(compareStrings)) {
-    const owner = scope.input.projection.fileLayer[path] ?? '（未归层）';
-    addFileNode(scope, path, owner, path);
+    const group = displayGroupForPath(scope, path);
+    addFileNode(scope, path, group === null ? '（未归层）' : group, path);
   }
   addFileEdges(scope, included);
 }
 
-/** all：全量文件按层分包；超 `maxNodes` 时按优先级裁剪（在 `finalize` 里统一裁）。 */
+/** all：全量文件按展示树分包；超 `maxNodes` 时按优先级裁剪（在 `finalize` 里统一裁）。 */
 export function collectAll(scope: Scope): void {
   const included = new Set(scope.fileSet);
   for (const path of [...included].sort(compareStrings)) {
     const owner = scope.input.projection.fileLayer[path] ?? '（未归层）';
-    addFileNode(scope, path, owner, path);
+    const group = displayGroupForPath(scope, path);
+    addFileNode(scope, path, group === null ? owner : group, path);
   }
-  for (const path of removedOutsideSnapshot(scope)) addProposalRemoved(scope, path, '');
+  for (const path of removedOutsideSnapshot(scope)) {
+    addProposalRemoved(scope, path, displayGroupForPath(scope, path));
+  }
   addFileEdges(scope, included);
 }

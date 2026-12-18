@@ -68,6 +68,15 @@ export function CursorOverlay(props: CursorOverlayProps) {
   const visibleLeases = showCross
     ? snapshot.leases
     : snapshot.leases.filter((lease) => lease.worktree === undefined || lease.worktree === null);
+  const testSessions = new Set(
+    (snapshot.work ?? [])
+      .filter(
+        (item) =>
+          (showCross || item.worktree === undefined || item.worktree === null) &&
+          (item.stage === 'writing-test' || item.stage === 'running-test'),
+      )
+      .map((item) => item.sessionId),
+  );
   const active = enabled && visibleLeases.length > 0;
   const positions = active ? layoutFor(cyRef.current, containerRef.current, snapshot, showCross) : [];
 
@@ -149,7 +158,7 @@ export function CursorOverlay(props: CursorOverlayProps) {
               if (element === null) itemRefs.current.delete(item.sessionId);
               else itemRefs.current.set(item.sessionId, element);
             }}
-            className={`cursor-item${item.crossWorktree ? ' is-cross-worktree' : ''}${item.conflict ? ' is-conflict' : ''}${item.phase === 'saved' ? ' is-saved' : ''}`}
+            className={`cursor-item${item.crossWorktree ? ' is-cross-worktree' : ''}${item.conflict ? ' is-conflict' : ''}${item.phase === 'saved' ? ' is-saved' : ''}${testSessions.has(item.sessionId) ? ' is-test' : ''}`}
             data-session={item.sessionId}
             data-conflict={item.conflict ? 'true' : 'false'}
             data-cross-worktree={item.crossWorktree ? 'true' : 'false'}
@@ -172,6 +181,9 @@ export function CursorOverlay(props: CursorOverlayProps) {
               />
             </svg>
             <span className="cursor-pill">
+              {testSessions.has(item.sessionId) ? (
+                <span className="cursor-test">TEST </span>
+              ) : null}
               <span
                 className="cursor-label"
                 ref={(element) => {

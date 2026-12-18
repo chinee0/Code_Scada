@@ -303,6 +303,7 @@ export function App() {
         <div className="canvas-wrap">
           <Canvas
             graph={graph}
+            viewKey={`${viewedTabId ?? 'none'}:${viewScope}:${isComparing ? 'compare' : 'live'}`}
             selectedId={nav.selectedId}
             direction={nav.direction}
             onSelectNode={(id) => nav.selectNode(shownRef.current, isComparing, id)}

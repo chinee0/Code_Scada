@@ -2045,6 +2045,201 @@ button.danger:hover {
   opacity: 0.72;
 }
 
+.cursor-test {
+  color: #f0abfc;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+/* Agent 实时工作带：独立于画布布局，只呈现公开阶段/测试状态。 */
+.agent-work-rail {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: min(520px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+.agent-work-row {
+  display: flex;
+  gap: 8px;
+  padding: 6px 9px 7px;
+  background: rgba(9, 13, 18, 0.9);
+  border: 1px solid #26384a;
+  border-left: 3px solid var(--work-color, #38bdf8);
+  border-radius: 5px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+  font-family: var(--mono);
+  min-width: 0;
+}
+
+.agent-work-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: var(--work-color, #38bdf8);
+}
+
+.agent-work-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-work-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 16px;
+}
+
+.agent-work-actor {
+  color: #dbe8f5;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.agent-work-stage {
+  padding: 0 5px;
+  color: #93c5fd;
+  font-size: 10px;
+  line-height: 15px;
+  background: rgba(56, 189, 248, 0.09);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 3px;
+}
+
+.stage-writing-test .agent-work-stage,
+.stage-running-test .agent-work-stage {
+  color: #f0abfc;
+  background: rgba(192, 132, 252, 0.12);
+  border-color: rgba(192, 132, 252, 0.38);
+}
+
+.stage-blocked .agent-work-stage,
+.agent-work-row.is-blocked .agent-work-stage {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.agent-work-test {
+  padding: 0 5px;
+  color: #cbd5e1;
+  font-size: 10px;
+  line-height: 15px;
+  border: 1px solid #334155;
+  border-radius: 3px;
+}
+
+.agent-work-test.is-pass {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.4);
+}
+
+.agent-work-test.is-fail {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.agent-work-test.is-running {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.4);
+}
+
+.agent-work-proposal {
+  color: #94a3b8;
+  font-size: 10px;
+}
+
+.agent-work-summary {
+  margin-top: 2px;
+  overflow: hidden;
+  color: #e2e8f0;
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-work-path {
+  margin-top: 1px;
+  overflow: hidden;
+  color: #8296aa;
+  font-size: 10px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-work-details {
+  margin-top: 3px;
+  pointer-events: auto;
+}
+
+.agent-work-details summary {
+  color: #93c5fd;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 14px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.agent-action-list {
+  max-height: 140px;
+  margin-top: 4px;
+  padding: 3px 5px;
+  overflow-y: auto;
+  background: rgba(11, 15, 20, 0.7);
+  border: 1px solid #1d2c3b;
+  border-radius: 3px;
+}
+
+.agent-action-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  padding: 2px 0;
+  color: #b7c6d6;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.agent-action-status {
+  flex: none;
+  width: 10px;
+  color: #86efac;
+}
+
+.agent-action-row.is-running .agent-action-status { color: #fde68a; }
+.agent-action-row.is-error .agent-action-status { color: #fca5a5; }
+.agent-action-row.is-unknown .agent-action-status { color: #94a3b8; }
+
+.agent-action-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-action-duration {
+  flex: none;
+  color: #7f93a8;
+  font-size: 9px;
+}
+
 .activity-toggle {
   display: inline-flex;
   align-items: center;

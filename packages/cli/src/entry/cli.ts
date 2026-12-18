@@ -146,6 +146,9 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           ...shared,
           file: stringFlag(flags, 'file'),
           phase: stringFlag(flags, 'phase'),
+          stage: stringFlag(flags, 'stage'),
+          summary: stringFlag(flags, 'summary'),
+          targets: stringFlag(flags, 'targets'),
           session: stringFlag(flags, 'session'),
           actor: stringFlag(flags, 'actor'),
           kind: stringFlag(flags, 'kind'),
@@ -181,6 +184,7 @@ export async function main(argv: readonly string[], logger: Logger = stderrLogge
           deliver: stringFlag(flags, 'deliver'),
           activate: !boolFlag(flags, 'no-activate'),
           json: boolFlag(flags, 'json'),
+          full: boolFlag(flags, 'full') || boolFlag(flags, 'include-raw'),
         });
       }
 

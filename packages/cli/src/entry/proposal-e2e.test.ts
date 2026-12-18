@@ -153,7 +153,7 @@ describe('CLI propose', () => {
     expect(JSON.parse(readFileSync(proposalsFile(root), 'utf8'))).toHaveLength(1);
   });
 
-  it('--json 输出机器可读的预演结果', async () => {
+  it('--json 默认输出机器可读的摘要（不含原始 evaluation）', async () => {
     const { code, text } = await captureStdout(() =>
       main(
         ['propose', '--file', join(fileDir, 'proposal.json'), '--root', root, '--json'],
@@ -163,12 +163,31 @@ describe('CLI propose', () => {
     expect(code).toBe(0);
     const payload = JSON.parse(text) as {
       proposal: { id: string };
-      evaluation: { delta: { alertsRaised: { rule: string }[] } };
+      delta: { alertsRaised: { rule: string }[] };
       progress: { total: number };
+      evaluation?: unknown;
     };
     expect(payload.proposal.id).toBe('p-cli');
-    expect(payload.evaluation.delta.alertsRaised[0]?.rule).toBe('crossLayerForbidden');
+    expect(payload.delta.alertsRaised[0]?.rule).toBe('crossLayerForbidden');
     expect(payload.progress.total).toBe(3);
+    expect(payload.evaluation).toBeUndefined();
+
+    const full = await captureStdout(() =>
+      main(
+        ['propose', '--file', join(fileDir, 'proposal.json'), '--root', root, '--json', '--full'],
+        quietLogger,
+      ),
+    );
+    expect(full.code).toBe(0);
+    const legacy = JSON.parse(full.text) as {
+      proposal: { id: string };
+      evaluation: { delta: { alertsRaised: { rule: string }[] }; virtualSnapshot: unknown };
+      progress: { total: number };
+    };
+    expect(legacy.proposal.id).toBe('p-cli');
+    expect(legacy.evaluation.delta.alertsRaised[0]?.rule).toBe('crossLayerForbidden');
+    expect(legacy.evaluation.virtualSnapshot).toBeDefined();
+    expect(legacy.progress.total).toBe(3);
   });
 
   it('非法 JSON / 缺 --file 返回 2；带 UTF-8 BOM 的文件仍能解析', async () => {
@@ -288,10 +307,20 @@ describe('MCP · propose_changes → export_mermaid → clear_proposal', () => {
       alertsRaised: string[];
       warnings: string[];
       progress: { total: number; landed: number };
+      ops: Record<string, unknown>;
+      delta: { alertsRaised: { rule: string }[] };
+      virtualAlertsByRule: Record<string, number>;
+      annotations: { fileStatus: Record<string, string> };
+      evaluation?: unknown;
     };
 
     expect(payload.id).toBe('p-mcp');
     expect(payload.alertsRaised.some((line) => line.includes('crossLayerForbidden'))).toBe(true);
+    expect(payload.delta.alertsRaised.some((alert) => alert.rule === 'crossLayerForbidden')).toBe(true);
+    expect(payload.virtualAlertsByRule['crossLayerForbidden']).toBeGreaterThan(0);
+    expect(payload.ops).toEqual(PROPOSAL.ops);
+    expect(payload.annotations.fileStatus['src/a/fresh.ts']).toBe('plan-add');
+    expect(payload.evaluation).toBeUndefined();
     expect(payload.warnings).toEqual([]);
     expect(payload.progress.total).toBe(3);
     expect(payload.progress.landed).toBe(0);

@@ -213,6 +213,66 @@ describe('MCP · 既有工具（async 化后行为不变）', () => {
     }
   });
 
+  it('report_activity 支持无 file 的 stage + summary/test，schema 暴露新字段，非法 stage 返回 isError', async () => {
+    const manager = WorkspaceManager.create({
+      logger: silentLogger,
+      initialRuntime: runtime,
+      recordRecent: false,
+    });
+    const server = await startServer({
+      manager,
+      port: 0,
+      logger: silentLogger,
+      register: 'desktop',
+    });
+    try {
+      const response = await callTool(
+        'report_activity',
+        {
+          stage: 'thinking',
+          summary: '确认包裹块颜色来源',
+          targets: ['src/a.ts'],
+          proposalId: 'p-color',
+        },
+        9,
+        manager,
+      );
+      const payload = JSON.parse(firstText(response)) as { ok: boolean; matchedTabs: string[] };
+      expect(payload.ok).toBe(true);
+      expect(payload.matchedTabs).toEqual([manager.activeTabId]);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const listed = (await (
+        await fetch(`${server.url}/api/activity?tab=${encodeURIComponent(manager.activeTabId ?? '')}`)
+      ).json()) as {
+        leases: unknown[];
+        work?: { stage?: string; summary?: string; file?: string | null; targets?: string[]; proposalId?: string }[];
+      };
+      expect(listed.leases).toEqual([]);
+      expect(listed.work?.[0]).toMatchObject({
+        stage: 'thinking',
+        summary: '确认包裹块颜色来源',
+        file: null,
+        targets: ['src/a.ts'],
+        proposalId: 'p-color',
+      });
+
+      const tools = await handleMcpRequest({ jsonrpc: '2.0', id: 10, method: 'tools/list' }, runtime);
+      const tool = (tools?.['result'] as { tools: { name: string; inputSchema: { properties: Record<string, unknown>; required?: string[] } }[] }).tools.find(
+        (item) => item.name === 'report_activity',
+      );
+      expect(tool?.inputSchema.properties['stage']).toBeDefined();
+      expect(tool?.inputSchema.properties['summary']).toBeDefined();
+      expect(tool?.inputSchema.properties['test']).toBeDefined();
+      expect(tool?.inputSchema.properties['action']).toBeDefined();
+      expect(tool?.inputSchema.required).toEqual([]);
+      const bad = await callTool('report_activity', { stage: 'dance' }, 11, manager);
+      expect(isErrorOf(bad)).toBe(true);
+    } finally {
+      await server.close();
+      manager.close();
+    }
+  });
+
   it('get_architecture_state 同时给出存量告警分项与诊断', async () => {
     const payload = JSON.parse(
       firstText(await callTool('get_architecture_state', {})),

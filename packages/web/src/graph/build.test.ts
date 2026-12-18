@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ApiAlert, ApiDelta, ApiState } from '../drivers/api-types';
+import type { ApiAlert, ApiDelta, ApiDisplayTree, ApiState } from '../drivers/api-types';
 import { buildAllFilesGraph } from './build-all';
 import { buildFileGraph } from './build-l2';
 import { buildLayerGraph } from './build-l1';
@@ -16,6 +16,72 @@ const EMPTY_DELTA: ApiDelta = {  base: { kind: 'workspace' },
 
 /** 统一的图构建选项：测试里默认把 type-only 边也画出来，才能断言边集合。 */
 const opts = (onlyChanged: boolean) => ({ onlyChanged, includeTypeOnly: true });
+
+function displayFor(
+  paths: readonly string[],
+  fileLayer: Readonly<Record<string, string>> = {},
+): ApiDisplayTree {
+  const dirOf = (file: string): string => {
+    const cut = file.lastIndexOf('/');
+    return cut === -1 ? '' : file.slice(0, cut);
+  };
+  const parentOfDir = (dir: string): string | null => {
+    if (dir === '') return null;
+    const cut = dir.lastIndexOf('/');
+    return cut === -1 ? '' : dir.slice(0, cut);
+  };
+  const dirs = paths.map(dirOf);
+  const split = dirs.map((dir) => (dir === '' ? [] : dir.split('/')));
+  const first = split[0] ?? [];
+  let common = first.length;
+  for (const segments of split) {
+    let index = 0;
+    while (index < common && index < segments.length && segments[index] === first[index]) index += 1;
+    common = index;
+  }
+  const root = first.slice(0, common).join('/');
+  const allDirs = new Set<string>();
+  for (const dir of dirs) {
+    let current: string | null = dir;
+    while (current !== null) {
+      allDirs.add(current);
+      if (current === root) break;
+      current = parentOfDir(current);
+    }
+  }
+  const sorted = [...allDirs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const nodes = sorted.map((dir) => {
+    const parentDir = dir === root ? null : parentOfDir(dir);
+    return {
+      id: `dir:${dir}`,
+      label: dir === '' ? '（根目录）' : dir.slice(dir.lastIndexOf('/') + 1),
+      path: dir,
+      parent: parentDir === null ? null : `dir:${parentDir}`,
+      children: sorted
+        .filter((candidate) => candidate !== dir && parentOfDir(candidate) === dir)
+        .map((candidate) => `dir:${candidate}`),
+    };
+  });
+  const layerAnchor: Record<string, string> = {};
+  const layers = [...new Set(Object.values(fileLayer))].sort();
+  for (const layer of layers) {
+    const members = paths.filter((path) => fileLayer[path] === layer).map(dirOf);
+    if (members.length === 0) continue;
+    let anchor = members[0] ?? '';
+    for (const dir of members.slice(1)) {
+      while (anchor !== '' && dir !== anchor && !dir.startsWith(`${anchor}/`)) {
+        anchor = parentOfDir(anchor) ?? '';
+      }
+    }
+    layerAnchor[layer] = `dir:${anchor}`;
+  }
+  return {
+    root: `dir:${root}`,
+    nodes,
+    fileParent: Object.fromEntries(paths.map((path) => [path, `dir:${dirOf(path)}`])),
+    layerAnchor,
+  };
+}
 
 function fileIds(model: { nodes: readonly { id: string; kind: string }[] }): string[] {
   return model.nodes.filter((node) => node.kind === 'file').map((node) => node.id);
@@ -85,6 +151,7 @@ function makeState(overrides: {
       ],
     },
     projection: {
+      display: displayFor(snapshotFiles.map((file) => file.path), fileLayer),
       names: layouts.map((layer) => layer.name),
       fileLayer,
       layers: layouts.map((layer) => ({
@@ -122,14 +189,25 @@ function makeState(overrides: {
 }
 
 describe('L1 层间态势', () => {
-  it('每个层一个节点，按 id 升序', () => {
+  it('每个层一个规则节点，按 layerAnchor 挂进展示目录容器，不合并、不自算锚点', () => {
     const graph = buildLayerGraph(makeState({}), opts(false));
     expect(graph.level).toBe('L1');
-    expect(graph.nodes.map((node) => node.id)).toEqual([
+    expect(graph.nodes.filter((node) => node.kind === 'layer').map((node) => node.id)).toEqual([
       'layer:core',
       'layer:docs',
       'layer:ui',
     ]);
+    const byId = new Map(graph.nodes.map((node) => [node.id, node]));
+    expect(graph.nodes.filter((node) => node.kind === 'dir').map((node) => node.id)).toEqual([
+      'dir:src/core',
+      'dir:src/docs',
+      'dir:src/ui',
+    ]);
+    expect(byId.has('dir:src')).toBe(false);
+    expect(byId.get('layer:core')?.parent).toBe('dir:src/core');
+    expect(byId.get('layer:docs')?.parent).toBe('dir:src/docs');
+    expect(byId.get('layer:ui')?.parent).toBe('dir:src/ui');
+    expect(byId.get('dir:src/core')?.parent).toBeNull();
   });
 
   it('跨层告警两端都点亮（运维要看到这条线两头都脏）', () => {
@@ -175,7 +253,12 @@ describe('L1 层间态势', () => {
 
   it('只有一层有信号时，仅看异变会过滤掉静默层与它的边', () => {
     const graph = buildLayerGraph(makeState({}), opts(true));
-    expect(graph.nodes.map((node) => node.id)).toEqual(['layer:core', 'layer:ui']);
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      'dir:src/core',
+      'dir:src/ui',
+      'layer:core',
+      'layer:ui',
+    ]);
     // ui → core 的边两端都保留，所以还在
     expect(graph.edges).toHaveLength(1);
   });
@@ -298,7 +381,13 @@ describe('全景文件图（ALL）', () => {
       'file:src/ui/b.ts',
     ]);
     // 三层包裹结构的顶层：每个层一个容器
-    expect(containerIds(graph)).toEqual(['layer:core', 'layer:docs', 'layer:ui']);
+    expect(containerIds(graph)).toEqual([
+      'dir:src/core',
+      'dir:src/docs',
+      'dir:src/ui',
+    ]);
+    expect(graph.nodes.some((node) => node.id === 'dir:src')).toBe(false);
+    expect(graph.nodes.some((node) => node.id.startsWith('layer:'))).toBe(false);
 
     const cross = graph.edges.find((edge) => edge.id === 'edge:src/ui/a.ts->src/core/c.ts');
     expect(cross?.signal).toBe('red');
@@ -309,7 +398,7 @@ describe('全景文件图（ALL）', () => {
     const graph = buildAllFilesGraph(makeState({}), opts(true));
     expect(fileIds(graph)).toEqual(['file:src/core/c.ts', 'file:src/ui/a.ts']);
     // 父容器必须跟着留下，否则 Cytoscape 会因为找不到 parent 直接丢节点
-    expect(containerIds(graph).sort()).toEqual(['layer:core', 'layer:ui']);
+    expect(containerIds(graph)).toEqual(['dir:src/core', 'dir:src/ui']);
     // ui/a → ui/b 的边因为 ui/b 被过滤而消失；ui/a → core/c 两端都在，保留。
     expect(graph.edges.map((edge) => edge.id)).toEqual(['edge:src/ui/a.ts->src/core/c.ts']);
   });
@@ -349,6 +438,14 @@ describe('子目录包裹块（compound）', () => {
       },
       projection: {
         ...base.projection,
+        display: displayFor(
+          [...base.snapshot.files.map((file) => file.path), ...extra],
+          {
+            ...base.projection.fileLayer,
+            'src/ui/panels/Panel.tsx': 'ui',
+            'src/ui/panels/deep/Deep.tsx': 'ui',
+          },
+        ),
         fileLayer: {
           ...base.projection.fileLayer,
           'src/ui/panels/Panel.tsx': 'ui',
@@ -361,28 +458,34 @@ describe('子目录包裹块（compound）', () => {
     };
   }
 
-  it('L2 按子目录生成包裹块，层根散文件归"（层根）"块', () => {
+  it('L2 用展示树裁出本层子树：任意深度目录逐层嵌套、层根文件不再塞伪造桶', () => {
     const graph = buildFileGraph(nestedState(), 'ui', opts(false));
     expect(containerIds(graph).sort()).toEqual([
-      'dir:ui/__layer_root__',
-      'dir:ui/panels',
-      'dir:ui/panels/deep',
+      'dir:src/ui',
+      'dir:src/ui/panels',
+      'dir:src/ui/panels/deep',
     ]);
+    expect(graph.nodes.some((node) => node.id === 'dir:src')).toBe(false);
     const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-    expect(byId.get('file:src/ui/a.ts')?.parent).toBe('dir:ui/__layer_root__');
-    expect(byId.get('file:src/ui/panels/Panel.tsx')?.parent).toBe('dir:ui/panels');
-    // 目录超过两级会被合并到前两级，避免套娃过深
-    expect(byId.get('file:src/ui/panels/deep/Deep.tsx')?.parent).toBe('dir:ui/panels/deep');
+    expect(byId.get('file:src/ui/a.ts')?.parent).toBe('dir:src/ui');
+    expect(byId.get('file:src/ui/panels/Panel.tsx')?.parent).toBe('dir:src/ui/panels');
+    expect(byId.get('file:src/ui/panels/deep/Deep.tsx')?.parent).toBe('dir:src/ui/panels/deep');
+    expect(byId.get('dir:src/ui/panels/deep')?.parent).toBe('dir:src/ui/panels');
+    expect(byId.get('dir:src/ui/panels')?.parent).toBe('dir:src/ui');
+    expect(byId.get('dir:src/ui')?.parent).toBeNull();
+    expect(graph.nodes.some((node) => node.id.includes('__layer_root__'))).toBe(false);
   });
 
-  it('全景是两层包裹：层 → 子目录 → 文件；层根文件直接挂层块', () => {
+  it('全景是展示树多层包裹：目录 → 子目录 → 文件，规则层不再充当容器', () => {
     const graph = buildAllFilesGraph(nestedState(), opts(false));
     const byId = new Map(graph.nodes.map((node) => [node.id, node]));
-    expect(byId.get('layer:ui')?.kind).toBe('layer');
-    expect(byId.get('layer:ui')?.parent).toBeNull();
-    expect(byId.get('dir:ui/panels')?.parent).toBe('layer:ui');
-    expect(byId.get('file:src/ui/panels/Panel.tsx')?.parent).toBe('dir:ui/panels');
-    expect(byId.get('file:src/ui/a.ts')?.parent).toBe('layer:ui');
+    expect(byId.has('dir:src')).toBe(false);
+    expect(byId.get('dir:src/ui')?.kind).toBe('dir');
+    expect(byId.get('dir:src/ui')?.parent).toBeNull();
+    expect(byId.get('dir:src/ui/panels')?.parent).toBe('dir:src/ui');
+    expect(byId.get('file:src/ui/panels/Panel.tsx')?.parent).toBe('dir:src/ui/panels');
+    expect(byId.get('file:src/ui/a.ts')?.parent).toBe('dir:src/ui');
+    expect(graph.nodes.some((node) => node.kind === 'layer')).toBe(false);
   });
 
   it('节点顺序保证父节点先于子节点（Cytoscape 的硬要求）', () => {

@@ -8,10 +8,14 @@
 
 import { isAbsolute, resolve } from 'node:path';
 
+import { isAgentWorkStage, parseAgentTestProgress } from '../../session/agent-work.js';
+import { parseAgentActionEvent } from '../../session/agent-action.js';
 import { pushActivityToLiveServers } from '../../session/live-bridge.js';
 import { deliverClear, deliverProposal } from '../../session/proposal-delivery.js';
 import type { DeliveryResult, DeliverySpec } from '../../session/proposal-delivery.js';
 import type { ActiveProposalState, ProposalSession } from '../../session/proposal-session.js';
+import { summarizeProposal } from '../../session/proposal-summary.js';
+import type { ProposalSummary } from '../../session/proposal-summary.js';
 import { buildProposeContext, summarizeState } from '../../session/state-summary.js';
 import { workspaceIdOf } from '../../session/workspace-manager.js';
 import type {
@@ -45,23 +49,16 @@ function pushedOriginOf(delivery: DeliveryResult): string | null {
   }
 }
 
-function proposalSummary(
-  active: ActiveProposalState,
-  pushedTo: readonly string[],
-): Record<string, unknown> {
-  const delta = active.evaluation.delta;
+/** 兼容 v0.8 MCP 的字符串别名；结构化数组统一在 summary.delta 里。 */
+function legacyProposalAliases(summary: ProposalSummary): Record<string, unknown> {
+  const delta = summary.delta;
   const alertLine = (alert: { severity: string; rule: string; from: string; to: string | null }): string =>
     `${alert.severity} ${alert.rule}: ${alert.from}${alert.to === null ? '' : ` → ${alert.to}`}`;
   return {
-    id: active.proposal.id,
-    title: active.proposal.title,
-    summary: delta.summary,
     alertsRaised: delta.alertsRaised.map(alertLine),
     alertsCleared: delta.alertsCleared.map(alertLine),
     cyclesAdded: delta.cyclesAdded.map((cycle) => `${cycle.scope}: ${cycle.members.join(' → ')}`),
-    warnings: active.evaluation.warnings,
-    progress: active.progress,
-    pushedTo,
+    cyclesRemoved: delta.cyclesRemoved.map((cycle) => `${cycle.scope}: ${cycle.members.join(' → ')}`),
   };
 }
 
@@ -139,6 +136,7 @@ export async function proposeChangesTool(
   const mode = typedArg(args, 'mode', 'string') as string | undefined;
   const activate = typedArg(args, 'activate', 'boolean') !== false;
   const target = (typedArg(args, 'target', 'string') as string | undefined) ?? 'session';
+  const includeRaw = typedArg(args, 'includeRaw', 'boolean') === true;
 
   validateProposeTarget(target);
   if (title === undefined) throw new Error('propose_changes 需要 title');
@@ -194,12 +192,17 @@ export async function proposeChangesTool(
 
   const origin = pushedOriginOf(delivery);
   const pushedTo = origin === null ? [] : [origin];
+  const resultSummary = summarizeProposal(active);
   return JSON.stringify(
     {
-      ...proposalSummary(active, pushedTo),
+      ...resultSummary,
+      ...legacyProposalAliases(resultSummary),
       activeProposalId: active.proposal.id,
       context: buildProposeContext(runtime.state),
       delivery,
+      pushedTo,
+      // 显式 opt-in：恢复完整旧结构（含 virtualSnapshot / virtualProjection / overlay）。
+      ...(includeRaw ? { evaluation: active.evaluation } : {}),
     },
     null,
     2,
@@ -246,12 +249,17 @@ export async function reportActivityTool(
   args: Record<string, unknown>,
 ): Promise<string> {
   const fileArg = typedArg(args, 'file', 'string') as string | undefined;
-  if (fileArg === undefined || fileArg.trim() === '') {
-    throw new Error('report_activity 需要 file');
+  const stageArg = typedArg(args, 'stage', 'string') as string | undefined;
+  if (stageArg !== undefined && !isAgentWorkStage(stageArg)) {
+    throw new Error(`stage 非法: ${stageArg}`);
   }
-  const phase = (typedArg(args, 'phase', 'string') as string | undefined) ?? 'editing';
-  if (phase !== 'editing' && phase !== 'saved' && phase !== 'idle') {
-    throw new Error(`phase 只能是 editing / saved / idle，收到 ${phase}`);
+  const hasFile = fileArg !== undefined && fileArg.trim() !== '';
+  if (!hasFile && stageArg === undefined) {
+    throw new Error('report_activity 需要 file 或 stage');
+  }
+  const phaseArg = typedArg(args, 'phase', 'string') as string | undefined;
+  if (phaseArg !== undefined && phaseArg !== 'editing' && phaseArg !== 'saved' && phaseArg !== 'idle') {
+    throw new Error(`phase 只能是 editing / saved / idle，收到 ${phaseArg}`);
   }
   const actorArg = typedArg(args, 'actor', 'string') as string | undefined;
   const ttlMs = typedArg(args, 'ttlMs', 'number') as number | undefined;
@@ -259,15 +267,39 @@ export async function reportActivityTool(
     throw new Error('ttlMs 必须是正数');
   }
   const tool = typedArg(args, 'tool', 'string') as string | undefined;
-  const file = isAbsolute(fileArg) ? resolve(fileArg) : resolve(runtime.root, fileArg);
+  const summaryArg = typedArg(args, 'summary', 'string') as string | undefined;
+  const proposalArg = typedArg(args, 'proposalId', 'string') as string | undefined;
+  let targetsArg: string[] | undefined;
+  if (args['targets'] !== undefined) {
+    if (!Array.isArray(args['targets']) || args['targets'].some((item) => typeof item !== 'string')) {
+      throw new Error('targets 必须是字符串数组');
+    }
+    targetsArg = args['targets'] as string[];
+  }
+  const testArg = args['test'] === undefined ? undefined : parseAgentTestProgress(args['test']);
+  const actionArg = args['action'] === undefined ? undefined : parseAgentActionEvent(args['action']);
+  const file = hasFile
+    ? isAbsolute(fileArg as string)
+      ? resolve(fileArg as string)
+      : resolve(runtime.root, fileArg as string)
+    : undefined;
   const actor = actorArg !== undefined && actorArg.trim() !== '' ? actorArg.trim() : manager.sessionId;
   const payload: Record<string, unknown> = {
     sessionId: manager.sessionId,
     actor,
     kind: 'agent',
-    file,
-    phase,
+    root: runtime.root,
+    ...(file === undefined ? {} : { file }),
+    ...(file !== undefined && (phaseArg !== undefined || stageArg === undefined)
+      ? { phase: phaseArg ?? 'editing' }
+      : {}),
+    ...(stageArg === undefined ? {} : { stage: stageArg }),
   };
+  if (summaryArg !== undefined) payload['summary'] = summaryArg;
+  if (targetsArg !== undefined) payload['targets'] = targetsArg;
+  if (testArg !== undefined && testArg !== null) payload['test'] = testArg;
+  if (actionArg !== undefined && actionArg !== null) payload['action'] = actionArg;
+  if (proposalArg !== undefined && proposalArg.trim() !== '') payload['proposalId'] = proposalArg;
   if (ttlMs !== undefined) payload['ttlMs'] = ttlMs;
   if (tool !== undefined && tool !== '') payload['tool'] = tool;
   const result = await pushActivityToLiveServers(runtime.root, payload);

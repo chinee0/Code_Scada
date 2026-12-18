@@ -13,7 +13,8 @@ function isEmpty(snapshot: ApiActivitySnapshot): boolean {
   return (
     snapshot.leases.length === 0 &&
     snapshot.conflicts.length === 0 &&
-    snapshot.recent.length === 0
+    snapshot.recent.length === 0 &&
+    (snapshot.work?.length ?? 0) === 0
   );
 }
 

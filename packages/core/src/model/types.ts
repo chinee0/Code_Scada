@@ -92,6 +92,41 @@ export interface ProjectedLayer {
   readonly edgeIn: number;
 }
 
+/** 展示树上的目录容器（纯展示层级，不参与规则归层/告警）。 */
+export interface DisplayNode {
+  /** 完整相对目录路径的稳定身份：`dir:<path>`；根路径为空时是 `dir:`。 */
+  readonly id: string;
+  /** 单链压缩后的显示标签；普通目录为路径最后一段。 */
+  readonly label: string;
+  /** 完整 POSIX 相对目录路径（不受单链压缩影响；采样根为空串）。 */
+  readonly path: string;
+  readonly parent: string | null;
+  /** 可见子目录 ID，按路径码点字典序。 */
+  readonly children: readonly string[];
+}
+
+export interface DisplayTree {
+  /** 不可见根画框 ID（仅作 LCA / 层级基准，不渲染）；空快照为 null。 */
+  readonly root: string | null;
+  /** 按目录完整路径码点升序的可见节点（父节点排在子节点前）。 */
+  readonly nodes: readonly DisplayNode[];
+  /** 每个快照文件恰好一个直接父容器；键按文件路径码点升序。 */
+  readonly fileParent: Readonly<Record<string, string>>;
+  /**
+   * 规则层挂载锚点 = 该层所有文件父节点的最近公共祖先。
+   * 锚点可以等于某个容器自身 ID：使用方必须把规则层作为该容器内的子节点，
+   * 不能把它和容器合并。键按层名码点升序。
+   */
+  readonly layerAnchor: Readonly<Record<string, string>>;
+}
+
+export interface DisplayTreeOptions {
+  /** 采样范围前缀（`sampling.include`）；为空时按快照文件的公共目录范围起算。 */
+  readonly samplingInclude?: readonly string[] | undefined;
+  /** 独立展示分组配置；缺省/null 走自动目录树（与规则层 fileLayer 完全解耦）。 */
+  readonly display?: ResolvedDisplayConfig | null | undefined;
+}
+
 /** 运行期归层投影。**不是** Snapshot 的一部分。 */
 export interface LayerProjection {
   /** 升序，含 `_root` / `_unlayered` 这类哨兵层。 */
@@ -99,6 +134,7 @@ export interface LayerProjection {
   readonly fileLayer: Readonly<Record<string, string>>;
   readonly layers: readonly ProjectedLayer[];
   readonly layerEdges: readonly LayerEdgeAggregate[];
+  readonly display: DisplayTree;
 }
 
 /**
@@ -228,6 +264,7 @@ export interface StructuralDelta {
 /** `scada.yaml` 的**已解析**形态。YAML 解析属 I/O 侧（cli），core 只吃这个对象。 */
 export interface ScadaConfigInput {
   readonly layers?: Readonly<Record<string, readonly string[]>>;
+  readonly display?: DisplayConfigInput | null;
   readonly rules?: {
     readonly allowed?: readonly { readonly from: string; readonly to: readonly string[] }[];
     readonly forbidden?: readonly {
@@ -253,9 +290,36 @@ export interface ScadaConfigInput {
   };
 }
 
+/** 可选 `display.groups` 输入：显式父子展示组（纯展示，不改变规则归层）。 */
+export interface DisplayGroupInput {
+  /** 分组名（唯一、非空；也是节点 label 与规则的虚拟父键）。 */
+  readonly name: string;
+  /** 父展示组名；缺省/null 为顶层组。 */
+  readonly parent?: string | null;
+  /** 该组代表的目录前缀（repo/采样相对 POSIX 路径；可多前缀）。 */
+  readonly paths?: readonly string[];
+}
+
+export interface DisplayConfigInput {
+  readonly groups?: readonly DisplayGroupInput[] | null;
+}
+
+export interface ResolvedDisplayGroup {
+  readonly name: string;
+  readonly parent: string | null;
+  /** 归一化后的目录前缀（去重、升序）。 */
+  readonly paths: readonly string[];
+}
+
+export interface ResolvedDisplayConfig {
+  /** 按组名码点升序的扁平表；父子由 parent 表达。 */
+  readonly groups: readonly ResolvedDisplayGroup[];
+}
+
 /** 补全默认值后的配置。`null` 的 `layers` / `allowed` 表示"该维度未配置"。 */
 export interface ResolvedConfig {
   readonly layers: Readonly<Record<string, readonly string[]>> | null;
+  readonly display: ResolvedDisplayConfig | null;
   readonly allowed: readonly { readonly from: string; readonly to: readonly string[] }[] | null;
   readonly forbidden: readonly {
     readonly from: string;

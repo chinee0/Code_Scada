@@ -2,7 +2,7 @@ import cytoscape from 'cytoscape';
 import type { Core } from 'cytoscape';
 import { describe, expect, it } from 'vitest';
 
-import type { ApiAlert, ApiDelta, ApiState } from '../drivers/api-types';
+import type { ApiAlert, ApiDelta, ApiDisplayTree, ApiState } from '../drivers/api-types';
 import { buildAllFilesGraph } from './build-all';
 import { buildLayerGraph } from './build-l1';
 import type { GraphModel } from './model';
@@ -32,6 +32,69 @@ const EMPTY_DELTA: ApiDelta = {
 interface FileSpec {
   readonly path: string;
   readonly layer: string;
+}
+
+function displayFor(
+  paths: readonly string[],
+  fileLayer: Readonly<Record<string, string>>,
+): ApiDisplayTree {
+  const dirOf = (file: string): string =>
+    file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+  const parentOfDir = (dir: string): string | null => {
+    if (dir === '') return null;
+    const cut = dir.lastIndexOf('/');
+    return cut === -1 ? '' : dir.slice(0, cut);
+  };
+  const dirs = paths.map(dirOf);
+  const split = dirs.map((dir) => (dir === '' ? [] : dir.split('/')));
+  const first = split[0] ?? [];
+  let common = first.length;
+  for (const segments of split) {
+    let index = 0;
+    while (index < common && index < segments.length && segments[index] === first[index]) index += 1;
+    common = index;
+  }
+  const root = first.slice(0, common).join('/');
+  const allDirs = new Set<string>();
+  for (const dir of dirs) {
+    let current: string | null = dir;
+    while (current !== null) {
+      allDirs.add(current);
+      if (current === root) break;
+      current = parentOfDir(current);
+    }
+  }
+  const sorted = [...allDirs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const nodes = sorted.map((dir) => {
+    const parentDir = dir === root ? null : parentOfDir(dir);
+    return {
+      id: `dir:${dir}`,
+      label: dir === '' ? '（根目录）' : dir.slice(dir.lastIndexOf('/') + 1),
+      path: dir,
+      parent: parentDir === null ? null : `dir:${parentDir}`,
+      children: sorted
+        .filter((candidate) => candidate !== dir && parentOfDir(candidate) === dir)
+        .map((candidate) => `dir:${candidate}`),
+    };
+  });
+  const layerAnchor: Record<string, string> = {};
+  for (const layer of [...new Set(Object.values(fileLayer))].sort()) {
+    const members = paths.filter((path) => fileLayer[path] === layer).map(dirOf);
+    if (members.length === 0) continue;
+    let anchor = members[0] ?? '';
+    for (const dir of members.slice(1)) {
+      while (anchor !== '' && dir !== anchor && !dir.startsWith(`${anchor}/`)) {
+        anchor = parentOfDir(anchor) ?? '';
+      }
+    }
+    layerAnchor[layer] = `dir:${anchor}`;
+  }
+  return {
+    root: `dir:${root}`,
+    nodes,
+    fileParent: Object.fromEntries(paths.map((path) => [path, `dir:${dirOf(path)}`])),
+    layerAnchor,
+  };
 }
 
 function makeState(alerts: readonly ApiAlert[] = []): ApiState {
@@ -102,6 +165,7 @@ function makeState(alerts: readonly ApiAlert[] = []): ApiState {
       ],
     },
     projection: {
+      display: displayFor(specs.map((spec) => spec.path), fileLayer),
       names: layerNames,
       fileLayer,
       layers: layerNames.map((name) => ({
@@ -200,39 +264,88 @@ describe('几何 · L1 层间态势', () => {
       }
     }
   });
+
+  it('跨展示组 layerEdge（ui → core）经 INCLUDE_CHILDREN 布局后，路由仍贴住各自端口（container 偏移已加回）', async () => {
+    const graph = buildLayerGraph(makeState(), { onlyChanged: false, includeTypeOnly: true });
+    const request = toRequest(graph);
+    const result = await computeElkLayout(request);
+    const edge = graph.edges.find((item) => item.id === 'edge:ui->core');
+    expect(edge).toBeDefined();
+    const route = result.edgeRoutes['edge:ui->core'];
+    expect(route).toBeDefined();
+    const source = result.positions['layer:ui'];
+    const target = result.positions['layer:core'];
+    expect(source).toBeDefined();
+    expect(target).toBeDefined();
+    if (route === undefined || source === undefined || target === undefined) return;
+
+    const half = (kind: keyof typeof DIMENSIONS): number => DIMENSIONS[kind].w / 2;
+    // 源在自身右侧端口出、目标在自身左侧端口入：漏加或重复加 container 偏移都会让等式整体漂走。
+    expect(Math.abs(route.start.x - (source.x + half('layer')))).toBeLessThanOrEqual(1);
+    expect(Math.abs(route.start.y - source.y)).toBeLessThanOrEqual(DIMENSIONS.layer.h / 2);
+    expect(Math.abs(route.end.x - (target.x - half('layer')))).toBeLessThanOrEqual(1);
+    expect(Math.abs(route.end.y - target.y)).toBeLessThanOrEqual(DIMENSIONS.layer.h / 2);
+  });
 });
 
 describe('几何 · 嵌套包裹块', () => {
-  it('外层 layer 块互不重叠', async () => {
+  it('展示树目录容器按祖先链撑开：父块严格包住子块，同级容器互不重叠', async () => {
     const graph = buildAllFilesGraph(makeState(), { onlyChanged: false, includeTypeOnly: true });
     const cy = await renderHeadless(graph);
 
-    const layers = boxesOf(cy, 'layer:');
-    expect(layers.length).toBe(2);
-    for (let i = 0; i < layers.length; i += 1) {
-      for (let j = i + 1; j < layers.length; j += 1) {
-        expect(overlaps(layers[i]!.box, layers[j]!.box)).toBe(false);
+    const dirs = boxesOf(cy, 'dir:');
+    expect(dirs.length).toBe(6);
+    expect(dirs.some((item) => item.id === 'dir:src')).toBe(false);
+    const parentById = new Map(graph.nodes.map((node) => [node.id, node.parent]));
+    const byId = new Map(dirs.map((item) => [item.id, item]));
+    for (const dir of dirs) {
+      expect(dir.box.x2 - dir.box.x1).toBeGreaterThan(0);
+      expect(dir.box.y2 - dir.box.y1).toBeGreaterThan(0);
+      const parentId = parentById.get(dir.id) ?? null;
+      if (parentId === null) continue;
+      const parent = byId.get(parentId);
+      expect(parent, `${dir.id} 的父容器必须存在`).toBeDefined();
+      if (parent === undefined) continue;
+      expect(dir.box.x1).toBeGreaterThanOrEqual(parent.box.x1 - 0.5);
+      expect(dir.box.y1).toBeGreaterThanOrEqual(parent.box.y1 - 0.5);
+      expect(dir.box.x2).toBeLessThanOrEqual(parent.box.x2 + 0.5);
+      expect(dir.box.y2).toBeLessThanOrEqual(parent.box.y2 + 0.5);
+    }
+    const siblings = new Map<string, typeof dirs>();
+    for (const dir of dirs) {
+      const parentId = parentById.get(dir.id) ?? null;
+      if (parentId === null) continue;
+      const list = siblings.get(parentId);
+      if (list === undefined) siblings.set(parentId, [dir]);
+      else list.push(dir);
+    }
+    for (const bucket of siblings.values()) {
+      for (let i = 0; i < bucket.length; i += 1) {
+        for (let j = i + 1; j < bucket.length; j += 1) {
+          expect(overlaps(bucket[i]!.box, bucket[j]!.box)).toBe(false);
+        }
       }
     }
   });
 
-  it('同一层内的子目录块互不重叠', async () => {
+  it('同一父目录下的子目录块互不重叠（任意嵌套深度）', async () => {
     const graph = buildAllFilesGraph(makeState(), { onlyChanged: false, includeTypeOnly: true });
     const cy = await renderHeadless(graph);
 
-    // 夹具里有 4 个子目录块：ui 下 panels/forms，core 下 adapter/stream
+    // 夹具 7 个目录容器：src → ui/core → panels/forms、adapter/stream
     const dirs = boxesOf(cy, 'dir:');
-    expect(dirs.length).toBe(4);
-
-    const byLayer = new Map<string, Array<{ id: string; box: Box }>>();
+    expect(dirs.length).toBe(6);
+    expect(dirs.some((item) => item.id === 'dir:src')).toBe(false);
+    const parentById = new Map(graph.nodes.map((node) => [node.id, node.parent]));
+    const byParent = new Map<string | null, Array<{ id: string; box: Box }>>();
     for (const dir of dirs) {
-      const layer = dir.id.startsWith('dir:ui/') ? 'ui' : 'core';
-      const bucket = byLayer.get(layer);
-      if (bucket === undefined) byLayer.set(layer, [dir]);
+      const parent = parentById.get(dir.id) ?? null;
+      const bucket = byParent.get(parent);
+      if (bucket === undefined) byParent.set(parent, [dir]);
       else bucket.push(dir);
     }
 
-    for (const [, group] of byLayer) {
+    for (const [, group] of byParent) {
       for (let i = 0; i < group.length; i += 1) {
         for (let j = i + 1; j < group.length; j += 1) {
           expect(overlaps(group[i]!.box, group[j]!.box)).toBe(false);

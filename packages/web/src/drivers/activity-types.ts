@@ -8,6 +8,53 @@ import type { ApiWorkspaceSpec } from './api-types';
 
 export type ApiActivityKind = 'agent' | 'human' | 'local';
 export type ApiActivityPhase = 'editing' | 'saved' | 'idle';
+export type ApiAgentWorkStage =
+  | 'thinking'
+  | 'planning'
+  | 'reading'
+  | 'coding'
+  | 'running'
+  | 'writing-test'
+  | 'running-test'
+  | 'verifying'
+  | 'blocked';
+
+export interface ApiAgentTestProgress {
+  readonly status: 'running' | 'passed' | 'failed';
+  readonly passed?: number;
+  readonly failed?: number;
+  readonly total?: number;
+}
+
+export interface ApiAgentWorkState {
+  readonly sessionId: string;
+  readonly actor: string;
+  readonly kind: ApiActivityKind;
+  readonly stage: ApiAgentWorkStage;
+  readonly summary: string | null;
+  readonly file: string | null;
+  readonly targets: readonly string[];
+  readonly test: ApiAgentTestProgress | null;
+  readonly proposalId: string | null;
+  readonly actions?: readonly ApiAgentAction[];
+  readonly updatedAtMs: number;
+  readonly expiresAtMs: number;
+  readonly worktree?: ApiActivityWorktreeOrigin | null;
+}
+
+export type ApiAgentActionStatus = 'running' | 'ok' | 'error' | 'unknown';
+
+export interface ApiAgentAction {
+  readonly id: string;
+  readonly stage: ApiAgentWorkStage;
+  readonly tool: string | null;
+  readonly status: ApiAgentActionStatus;
+  readonly target: string | null;
+  readonly commandSummary: string | null;
+  readonly startedAtMs: number;
+  readonly endedAtMs: number | null;
+  readonly durationMs: number | null;
+}
 
 export interface ApiActivityWorktreeOrigin {
   readonly name: string;
@@ -50,6 +97,7 @@ export interface ApiActivitySnapshot {
   readonly leases: readonly ApiActivityLease[];
   readonly conflicts: readonly ApiActivityConflict[];
   readonly recent: readonly ApiActivityEvent[];
+  readonly work?: readonly ApiAgentWorkState[];
 }
 
 export interface ApiTabActivitySummary {

@@ -83,51 +83,6 @@ export function layerAlertCounts(state: ApiState): {
   return { red, amber };
 }
 
-
-/* ------------------------------------------------------------------ */
-/* 目录包裹块                                                          */
-/* ------------------------------------------------------------------ */
-
-/** 一组文件的最长公共目录（`src/ui/a.ts` + `src/ui/b/c.ts` → `src/ui`）。 */
-export function commonDir(files: readonly string[]): string {
-  const dirs = files.map((file) => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : ''));
-  if (dirs.length === 0) return '';
-  const split = dirs.map((dir) => (dir === '' ? [] : dir.split('/')));
-  const first = split[0] ?? [];
-  let length = first.length;
-  for (const segments of split) {
-    let index = 0;
-    while (index < length && index < segments.length && segments[index] === first[index]) {
-      index += 1;
-    }
-    length = index;
-  }
-  return first.slice(0, length).join('/');
-}
-
-/**
- * 文件相对层根的**子目录**（最多两层，避免套娃过深）；直接在层根返回 null。
- */
-export function subdirOf(path: string, layerBase: string, maxDepth = 2): string | null {
-  const relative = layerBase === '' ? path : path.slice(layerBase.length + 1);
-  const segments = relative.split('/');
-  if (segments.length <= 1) return null;
-  const dirs = segments.slice(0, Math.min(maxDepth, segments.length - 1));
-  return dirs.length === 0 ? null : dirs.join('/');
-}
-
-export const ROOT_BLOCK = '（层根）';
-export const ROOT_BLOCK_ID = '__layer_root__';
-
-export function dirNodeId(scope: string, subdir: string | null): string {
-  return subdir === null ? `dir:${scope}/${ROOT_BLOCK_ID}` : `dir:${scope}/${subdir}`;
-}
-
-export function dirNodeLabel(subdir: string | null): string {
-  return subdir === null ? ROOT_BLOCK : subdir;
-}
-
-
 export function fileNode(
   state: ApiState,
   path: string,

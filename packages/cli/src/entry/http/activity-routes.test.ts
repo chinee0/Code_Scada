@@ -263,4 +263,123 @@ describe('HTTP /api/activity', () => {
     runtime?.applyChanges(new Map([['src/a.ts', null]]));
     expect(handle?.activityHub.snapshotFor(tabId).leases).toEqual([]);
   });
+
+  it('Agent 工作阶段：无 file 思考按 root 路由；写测试带文件/test 状态经 GET+WS 可见；done 清除', async () => {
+    const thinking = await post({
+      sessionId: 'work-1',
+      actor: '修复 Agent',
+      kind: 'agent',
+      root,
+      stage: 'thinking',
+      summary: '确认颜色为什么分不清',
+      targets: ['src/a.ts'],
+      proposalId: 'p-color',
+    });
+    expect(thinking.status).toBe(200);
+    expect(await thinking.json()).toMatchObject({ matchedTabs: [tabId], conflicts: [] });
+    await sleep(160);
+    type Listed = {
+      leases: unknown[];
+      work?: { stage: string; summary: string | null; targets: string[]; file: string | null; proposalId: string | null }[];
+    };
+    const listed = (await (
+      await fetch(`${handle?.url ?? ''}/api/activity?tab=${encodeURIComponent(tabId)}`)
+    ).json()) as Listed;
+    expect(listed.leases).toEqual([]);
+    expect(listed.work).toHaveLength(1);
+    expect(listed.work?.[0]).toMatchObject({
+      stage: 'thinking',
+      summary: '确认颜色为什么分不清',
+      targets: ['src/a.ts'],
+      file: null,
+      proposalId: 'p-color',
+    });
+
+    const frames = await connect(
+      `${(handle?.url ?? '').replace('http', 'ws')}/ws?tab=${encodeURIComponent(tabId)}`,
+    );
+    await sleep(70);
+    const initial = frames.find((frame) => frame['type'] === 'activity');
+    expect((initial?.['work'] as { stage?: string }[] | undefined)?.some((item) => item.stage === 'thinking')).toBe(true);
+
+    const writeTest = await post({
+      sessionId: 'work-1',
+      actor: '修复 Agent',
+      root,
+      stage: 'writing-test',
+      file: 'src/a.test.ts',
+      summary: '补测试回归',
+      test: { status: 'failed', passed: 11, failed: 2 },
+    });
+    expect(writeTest.status).toBe(200);
+    await sleep(160);
+    const testing = (await (
+      await fetch(`${handle?.url ?? ''}/api/activity?tab=${encodeURIComponent(tabId)}`)
+    ).json()) as Listed & { work?: { test?: { status: string; passed?: number } }[] };
+    expect(testing.work?.[0]).toMatchObject({
+      stage: 'writing-test',
+      file: 'src/a.test.ts',
+      test: { status: 'failed', passed: 11, failed: 2 },
+    });
+
+    const done = await post({ sessionId: 'work-1', actor: '修复 Agent', root, stage: 'done' });
+    expect(done.status).toBe(200);
+    await sleep(160);
+    const cleared = (await (
+      await fetch(`${handle?.url ?? ''}/api/activity?tab=${encodeURIComponent(tabId)}`)
+    ).json()) as Listed;
+    expect(cleared.work ?? []).toEqual([]);
+    expect(cleared.leases).toEqual([]);
+
+    expect((await post({ sessionId: 'work-1', actor: 'A', root, stage: 'dance' })).status).toBe(400);
+    expect(
+      (await post({ sessionId: 'work-1', actor: 'A', root, stage: 'running-test', test: { status: 'running', total: 1.5 } })).status,
+    ).toBe(400);
+    expect((await post({ sessionId: 'work-1', actor: 'A', root, summary: '没有阶段' })).status).toBe(400);
+  });
+
+  it('动作轨迹：/api/activity 接收 action 预/后事件并按 id 更新；坏 action 400', async () => {
+    const pre = await post({
+      sessionId: 'action-1',
+      actor: 'Agent',
+      root,
+      stage: 'running-test',
+      summary: '运行测试 pnpm test',
+      action: { id: 'call-9', tool: 'Bash', status: 'running', commandSummary: 'pnpm test' },
+    });
+    expect(pre.status).toBe(200);
+    await sleep(160);
+    type ActionListed = {
+      work?: { actions?: { id: string; status: string; commandSummary: string | null; durationMs: number | null }[] }[];
+    };
+    const running = (await (
+      await fetch(`${handle?.url ?? ''}/api/activity?tab=${encodeURIComponent(tabId)}`)
+    ).json()) as ActionListed;
+    expect(running.work?.[0]?.actions?.[0]).toMatchObject({
+      id: 'call-9',
+      status: 'running',
+      commandSummary: 'pnpm test',
+    });
+    const postResult = await post({
+      sessionId: 'action-1',
+      actor: 'Agent',
+      root,
+      stage: 'running-test',
+      action: { id: 'call-9', tool: 'Bash', status: 'ok', commandSummary: 'pnpm test', durationMs: 55 },
+    });
+    expect(postResult.status).toBe(200);
+    await sleep(160);
+    const completed = (await (
+      await fetch(`${handle?.url ?? ''}/api/activity?tab=${encodeURIComponent(tabId)}`)
+    ).json()) as ActionListed;
+    expect(completed.work?.[0]?.actions?.[0]).toMatchObject({
+      id: 'call-9',
+      status: 'ok',
+      commandSummary: 'pnpm test',
+      durationMs: 55,
+    });
+    expect(
+      (await post({ sessionId: 'action-1', actor: 'Agent', root, stage: 'reading', action: { status: 'dance' } })).status,
+    ).toBe(400);
+  });
 });

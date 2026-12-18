@@ -13,12 +13,14 @@
 
 import { compareStrings } from '../model/canonical.js';
 import type {
+  DisplayTreeOptions,
   LayerEdgeAggregate,
   LayerProjection,
   ProjectedLayer,
   ResolvedConfig,
   Snapshot,
 } from '../model/types.js';
+import { buildDisplayTree } from './display-tree.js';
 
 /** 未命中任何配置层的内部文件。 */
 export const UNLAYERED = '_unlayered';
@@ -125,6 +127,7 @@ function deriveZeroConfigLayers(paths: readonly string[]): (path: string) => str
 export function projectLayers(
   snapshot: Snapshot,
   config: ResolvedConfig | null = null,
+  options: DisplayTreeOptions = {},
 ): LayerProjection {
   const paths = snapshot.files.map((file) => file.path);
   const matchers = buildMatchers(config);
@@ -205,5 +208,9 @@ export function projectLayers(
     if (layer !== undefined) sortedFileLayer[path] = layer;
   }
 
-  return { names, fileLayer: sortedFileLayer, layers, layerEdges };
+  const displayOptions: DisplayTreeOptions = options.display !== undefined
+    ? options
+    : { ...options, display: config?.display ?? null };
+  const display = buildDisplayTree(snapshot, sortedFileLayer, displayOptions);
+  return { names, fileLayer: sortedFileLayer, layers, layerEdges, display };
 }

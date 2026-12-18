@@ -57,7 +57,7 @@ export const MCP_TOOLS = [
   {
     name: 'propose_changes',
     description:
-      '保存一份拟修改方案并立刻预演（不改你的代码）：返回预演新增/消除的告警、新环、幻觉自检 warnings、落地进度与自包含 context。**默认 target="session" 只写本会话与落盘，不触碰桌面端**；显式传 target 才投送：new_tab（后台新标签，零抢占）/ new_window（新窗口）/ standalone（本进程独立只读观察端口）/ tab:<id>（指定桌面标签）。',
+      '保存一份拟修改方案并立刻预演（不改你的代码），**默认 summary-first**：只返回 id/title/proposal+ops、progress、warnings、delta（summary/alertsRaised/alertsCleared/cyclesAdded/cyclesRemoved）、virtualAlertsByRule、annotations.fileStatus 与 context，不包含 virtualSnapshot / virtualProjection / overlay 等原始大对象。需要完整旧结构时显式传 includeRaw:true（响应会携带完整 evaluation，通常数百 KB）。**默认 target="session" 只写本会话与落盘，不触碰桌面端**；显式传 target 才投送：new_tab（后台新标签，零抢占）/ new_window（新窗口）/ standalone（本进程独立只读观察端口）/ tab:<id>（指定桌面标签）。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -71,6 +71,11 @@ export const MCP_TOOLS = [
           description: '同 id 已存在时：replace 整份替换（默认），merge 增量合并 ops',
         },
         activate: { type: 'boolean', description: '是否立刻激活预览，默认 true' },
+        includeRaw: {
+          type: 'boolean',
+          description:
+            '显式 opt-in 完整原始预演：true 时返回 evaluation（含 virtualSnapshot / virtualProjection / overlay，通常数百 KB）；默认 false 只回紧凑摘要。',
+        },
         target: {
           type: 'string',
           description: '投送目标："session"（默认，不抢占桌面）| "new_tab" | "new_window" | "standalone" | "tab:<id>"',
@@ -151,17 +156,51 @@ export const MCP_TOOLS = [
   {
     name: 'report_activity',
     description:
-      '上报当前正在编辑/保存的文件活动（纯内存租约，零落盘、零门禁）：自动署名为本 MCP 会话并短超时投送给同仓库运行中的可写桌面/dev 服务；服务未起也静默返回 ok:true。',
+      '上报当前工作状态（纯内存 TTL、零落盘、零门禁）：编辑文件用 file+phase；思考/规划/写测试/跑测试等长耗时阶段用 stage+summary（可只带 targets，不必绑定文件），阶段切换时调用，超过 TTL 请刷新。自动署名为本 MCP 会话并短超时投送给同仓库运行中的可写桌面/dev 服务；服务未起也静默返回 ok:true。',
     inputSchema: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: '被编辑文件路径（相对当前工作区 root 或绝对路径）' },
-        phase: { type: 'string', enum: ['editing', 'saved', 'idle'], description: '编辑阶段，默认 editing' },
+        file: { type: 'string', description: '绑定文件路径（编辑中的文件或测试文件；相对当前工作区 root 或绝对路径）' },
+        phase: { type: 'string', enum: ['editing', 'saved', 'idle'], description: '编辑租约阶段（配合 file），默认 editing' },
+        stage: {
+          type: 'string',
+          enum: ['thinking', 'planning', 'reading', 'coding', 'running', 'writing-test', 'running-test', 'verifying', 'blocked', 'done'],
+          description: '工作阶段；thinking/planning 等可无 file。done 清除本会话工作状态',
+        },
+        summary: { type: 'string', description: '给大屏展示的一句话公开进度（不填私密思维链），最长 160 字' },
+        targets: { type: 'array', items: { type: 'string' }, description: '关联文件/目录（相对 root，最多 8 个）' },
+        test: {
+          type: 'object',
+          properties: {
+            status: { type: 'string', enum: ['running', 'passed', 'failed'] },
+            passed: { type: 'number' },
+            failed: { type: 'number' },
+            total: { type: 'number' },
+          },
+          required: ['status'],
+          additionalProperties: false,
+          description: '测试进度/结果（可随 writing-test / running-test 上报）',
+        },
+        proposalId: { type: 'string', description: '可选关联的方案 id' },
+        action: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            tool: { type: 'string' },
+            status: { type: 'string', enum: ['running', 'ok', 'error', 'unknown'] },
+            target: { type: 'string' },
+            commandSummary: { type: 'string' },
+            durationMs: { type: 'number' },
+          },
+          required: ['status'],
+          additionalProperties: false,
+          description: '可选执行动作事件（安全摘要，勿填完整命令/输出/凭据）',
+        },
         actor: { type: 'string', description: '可选署名，缺省为本 MCP 会话 id' },
-        ttlMs: { type: 'number', description: '租约有效时长（ms），上限 60000' },
+        ttlMs: { type: 'number', description: '有效时长（ms）：编辑租约上限 60000，工作阶段默认 300000 上限 600000' },
         tool: { type: 'string', description: '可选工具名' },
       },
-      required: ['file'],
+      required: [],
       additionalProperties: false,
     },
   },

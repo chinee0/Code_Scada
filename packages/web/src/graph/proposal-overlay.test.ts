@@ -14,7 +14,7 @@ import cytoscape from 'cytoscape';
 import type { Core } from 'cytoscape';
 import { describe, expect, it } from 'vitest';
 
-import type { ApiAlert, ApiDelta, ApiState } from '../drivers/api-types';
+import type { ApiAlert, ApiDelta, ApiDisplayTree, ApiState } from '../drivers/api-types';
 import type { ApiProposalOverlay } from '../drivers/proposal-types';
 import { buildAllFilesGraph } from './build-all';
 import { buildLayerGraph } from './build-l1';
@@ -34,6 +34,69 @@ const EMPTY_DELTA: ApiDelta = {
   edgesAdded: [],
   alertsRaised: [],
 };
+
+function displayFor(
+  paths: readonly string[],
+  fileLayer: Readonly<Record<string, string>>,
+): ApiDisplayTree {
+  const dirOf = (file: string): string =>
+    file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '';
+  const parentOfDir = (dir: string): string | null => {
+    if (dir === '') return null;
+    const cut = dir.lastIndexOf('/');
+    return cut === -1 ? '' : dir.slice(0, cut);
+  };
+  const dirs = paths.map(dirOf);
+  const split = dirs.map((dir) => (dir === '' ? [] : dir.split('/')));
+  const first = split[0] ?? [];
+  let common = first.length;
+  for (const segments of split) {
+    let index = 0;
+    while (index < common && index < segments.length && segments[index] === first[index]) index += 1;
+    common = index;
+  }
+  const root = first.slice(0, common).join('/');
+  const allDirs = new Set<string>();
+  for (const dir of dirs) {
+    let current: string | null = dir;
+    while (current !== null) {
+      allDirs.add(current);
+      if (current === root) break;
+      current = parentOfDir(current);
+    }
+  }
+  const sorted = [...allDirs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const nodes = sorted.map((dir) => {
+    const parentDir = dir === root ? null : parentOfDir(dir);
+    return {
+      id: `dir:${dir}`,
+      label: dir === '' ? '（根目录）' : dir.slice(dir.lastIndexOf('/') + 1),
+      path: dir,
+      parent: parentDir === null ? null : `dir:${parentDir}`,
+      children: sorted
+        .filter((candidate) => candidate !== dir && parentOfDir(candidate) === dir)
+        .map((candidate) => `dir:${candidate}`),
+    };
+  });
+  const layerAnchor: Record<string, string> = {};
+  for (const layer of [...new Set(Object.values(fileLayer))].sort()) {
+    const members = paths.filter((path) => fileLayer[path] === layer).map(dirOf);
+    if (members.length === 0) continue;
+    let anchor = members[0] ?? '';
+    for (const dir of members.slice(1)) {
+      while (anchor !== '' && dir !== anchor && !dir.startsWith(`${anchor}/`)) {
+        anchor = parentOfDir(anchor) ?? '';
+      }
+    }
+    layerAnchor[layer] = `dir:${anchor}`;
+  }
+  return {
+    root: `dir:${root}`,
+    nodes,
+    fileParent: Object.fromEntries(paths.map((path) => [path, `dir:${dirOf(path)}`])),
+    layerAnchor,
+  };
+}
 
 const OVERLAY: ApiProposalOverlay = {
   id: 'p-overlay',
@@ -117,6 +180,7 @@ function makeState(): ApiState {
       ],
     },
     projection: {
+      display: displayFor(specs.map((spec) => spec.path), fileLayer),
       names,
       fileLayer,
       layers: names.map((name) => ({
@@ -191,7 +255,7 @@ describe('L2 / ALL · 四类文件标注与拟删幽灵节点', () => {
 
     const ghost = byId.get('file:src/ui/gone.ts');
     expect(ghost?.planStatus).toBe('plan-remove');
-    expect(ghost?.parent?.startsWith('layer:ui')).toBe(true);
+    expect(ghost?.parent).toBe('dir:src/ui');
 
     // onlyChanged 也不能把"拟"的节点吞掉
     const filtered = buildAllFilesGraph(makeState(), { onlyChanged: true, includeTypeOnly: true });
@@ -248,22 +312,34 @@ describe('styles · 红灯必须最后说话', () => {
     expect(styles[plan]?.style['line-color']).toBe('#38bdf8');
   });
 
-  it('node.signal-red 排在 node.plan-add 之后', () => {
-    expect(styleIndex('node.signal-red')).toBeGreaterThan(styleIndex('node.plan-add'));
-    expect(styleIndex('node.plan-remove')).toBeGreaterThan(styleIndex('node.plan-modify'));
+  it('叶子/规则层的 signal-red 排在 plan-add 之后', () => {
+    expect(styleIndex('node.kind-file.signal-red, node.kind-layer.signal-red')).toBeGreaterThan(
+      styleIndex('node.kind-file.plan-add, node.kind-layer.plan-add'),
+    );
+    expect(
+      styleIndex('node.kind-file.plan-remove, node.kind-layer.plan-remove'),
+    ).toBeGreaterThan(
+      styleIndex(
+        'node.kind-file.plan-modify, node.kind-layer.plan-modify, node.kind-file.plan-move, node.kind-layer.plan-move',
+      ),
+    );
   });
 
-  it('plan 色板与任务书一致（无霓虹渐变）', () => {
+  it('叶子 plan 色板与暗色底对比校准一致（无霓虹渐变）', () => {
     const styles = GRAPH_STYLES as unknown as readonly StyleEntry[];
-    const add = styles[styleIndex('node.plan-add')]?.style;
-    const mod = styles[styleIndex('node.plan-modify, node.plan-move')]?.style;
-    const remove = styles[styleIndex('node.plan-remove')]?.style;
-    expect(add?.['background-color']).toBe('#0a2233');
+    const add = styles[styleIndex('node.kind-file.plan-add, node.kind-layer.plan-add')]?.style;
+    const mod = styles[
+      styleIndex(
+        'node.kind-file.plan-modify, node.kind-layer.plan-modify, node.kind-file.plan-move, node.kind-layer.plan-move',
+      )
+    ]?.style;
+    const remove = styles[styleIndex('node.kind-file.plan-remove, node.kind-layer.plan-remove')]?.style;
+    expect(add?.['background-color']).toBe('#1b5876');
     expect(add?.['border-color']).toBe('#38bdf8');
     expect(add?.['border-style']).toBe('dashed');
-    expect(mod?.['background-color']).toBe('#191b34');
+    expect(mod?.['background-color']).toBe('#41468a');
     expect(mod?.['border-color']).toBe('#818cf8');
-    expect(remove?.['background-color']).toBe('#261017');
+    expect(remove?.['background-color']).toBe('#823641');
     expect(remove?.['border-color']).toBe('#f43f5e');
     expect(remove?.['opacity']).toBe(0.72);
     // 零霓虹：不允许出现 gradient 关键字

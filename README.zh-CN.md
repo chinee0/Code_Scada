@@ -67,7 +67,7 @@ Code SCADA 把三件事装进同一个实时控制台：**看得懂的拓扑图 
 - **确定性 Mermaid（`.mmd`）导出与跨 AI 审阅（v0.7）**：四档粒度导出逐字节可复现的 Mermaid——`impact`（种子 = 异变 ∪ 告警 ∪ 拟修改，向外扩 1 跳，大仓省 Token 的默认档）、`L1`（层间拓扑）、`L2`（单层子目录 + 边界参考节点）、`all`（全量，按“拟修改 > 红灯 > 异变 > 路径序”软截断）。节点与子图 ID 一律自动生成（`n1…nk`、`sg1…sgm`），因此含 `end`、`[1]`、引号的路径永远炸不了语法；标签统一转义；红灯/拟增边带精确 `linkStyle` 索引。每次导出都带 `%%` 头注释（仓名/语言/基线 + 异变摘要 + 红灯清单），让审阅模型拿到的是架构上下文而不是一张裸图。顶栏 `MMD ▾` 提供实时预览、Token 估算、一键复制带 ```` ```mermaid ```` 围栏的文本与 `.mmd` 下载。
 - **多工作区并行标签与原生多窗口（v0.8）**：单服务最多同时托管 **8 个工作区标签**（`/api/tabs*`），每个标签各自独立保存 `activeProposalId` 与视图层级。全部数据端点与 WebSocket 流按标签隔离（`?tab=<id>`、`/ws?tab=<id>`；省略 `tab` 的 `/ws` 跟随当前焦点标签），`state` / `journal` 帧只推给绑定该标签的客户端，`tabs` 帧广播全体。同仓标签不会静默复用或淘汰，第 9 个标签返回明确 400；Electron 桌面壳在 `POST /api/tabs` 带 `openWindow: true` 时创建真正的第二个原生 `BrowserWindow`；标签名按父目录/worktree、分支与配置文件名去歧义（`buildTabLabel`）。
 - **会话隔离与零抢占显式投送（v0.8）**：MCP `open_workspace` 默认只打开本地会话——不写共享 `recent-workspaces.json`、不抢桌面焦点——并返回 `sessionId`、`workspaceId`、`attachedTo`、`desktopActiveUnchanged` 与 `delivery`。`propose_changes` / `clear_proposal` 默认 `target="session"`，只有显式指定 `tab:<id>`、`new_tab`、`new_window` 或 `standalone` 才投送。`POST /api/workspace/open` 支持 `target: current | new_tab`、`restoreLastProposal` 与按标签操作，多个 Agent 并行时不会互相抢人正在看的焦点标签。
-- **独立只读观察与 HTTP 深链（v0.8）**：`code-scada open --independent [--port 0|<n>] [--readonly]` 为本仓启动隔离服务；`--readonly` 让服务端除 GET/HEAD 外全部返回 `403`（查询串与请求头只能给可写服务加锁，永远无法解除服务端只读）。`code-scada propose --deliver none|new-tab|new-window|independent[:port]` 显式选择投送目标，`propose --json` 顶层自包含 `{ proposal, evaluation, progress, context, delivery }`。只读模式下前端同时以本地守卫 + 服务端守卫禁用全部写操作，标签栏提供一键复制当前只读 HTTP 深链 `/?tab=<id>&readonly=1&view=...&layer=...&proposal=...`。
+- **独立只读观察与 HTTP 深链（v0.8）**：`code-scada open --independent [--port 0|<n>] [--readonly]` 为本仓启动隔离服务；`--readonly` 让服务端除 GET/HEAD 外全部返回 `403`（查询串与请求头只能给可写服务加锁，永远无法解除服务端只读）。`code-scada propose --deliver none|new-tab|new-window|independent[:port]` 显式选择投送目标；`propose --json` 默认输出 **summary-first** 紧凑摘要（`id/title/summary/proposal/ops/progress/warnings/virtualAlertsByRule/virtualAlertsTotal/delta/annotations/context/delivery`），不含 `virtualSnapshot` / `virtualProjection` / `overlay`；显式加 `--full`（等价别名 `--include-raw`）才返回旧版完整 `{ proposal, evaluation, progress, context, delivery }`。只读模式下前端同时以本地守卫 + 服务端守卫禁用全部写操作，标签栏提供一键复制当前只读 HTTP 深链 `/?tab=<id>&readonly=1&view=...&layer=...&proposal=...`。
 - **全局 Proposal Inbox 与重启恢复（v0.8）**：`GET /api/inbox` 跨 `workspace-meta` 与当前打开的标签汇总全部已保存方案（含从未进入 `recent` 的 Agent worktree），按工作区分组展示 active/saved 状态、已打开标签 id、ops 计数；仅对已打开 runtime 计算 progress（未打开工作区绝不冷扫磁盘）。收件箱抽屉支持关键字过滤与一键新标签/新窗口并排审阅，只读模式下可安全切到已打开标签。桌面端启动会持久化 `desktop-session.json`（退出清理绝不写盘），重启后自动恢复上次标签组与各标签的 `activeProposalId` 及 L1/L2/all 视图；`restoreLastProposal: true` 重开仓库也会恢复其上次激活方案与视图。
 - **实时协作光标与写冲突检测（v0.9）**：Figma 风格 GPU 合成叠加层实时展示“谁在编辑什么”。每个 Agent 会话 / 人工编辑持唯一主光标租约；L2 / 全景贴文件块，L1 自动折叠到层块并显示 `actor · filename`；同文件并发写自动触发红色 `⚡ 冲突` 徽标并更新顶栏 `ActivityToggle` 计数。严格性能护栏：纯内存零磁盘、按需单定时器（空闲或关闭时 0 定时器 / 0 光标 DOM / 0 `cy` 视口监听 / 0 rAF）、100ms 尾沿合批、GPU `translate3d` / `opacity` 合成（`pan/zoom` 与活动帧 0 `AppShell`/`Canvas` 重渲染、0 ELK Worker 重排）。
 - **三通道零侵入接入 + Watcher 补集归因（v0.9）**：极薄零依赖 Hook `code-scada-hook` 直连 `dist/entry/hook-emit.js`（只依赖 4 个 Node 内置模块，支持 CLI 参数与通用 stdin JSON 模式、自动过滤读工具、`code-scada activity --print-hook` 一键打印命令、异常 / 超时 150ms 静默 exit 0）；CLI `code-scada activity`；MCP 第 7 个工具 `report_activity`。未被 Agent / 人工认领的本地磁盘写入由 Watcher 在 3s 短期归属窗外自动归因为 `本地/人工`，单批 >5 文件自动风暴抑制。
@@ -224,9 +224,9 @@ code-scada dev     [--root <dir>] [--lang <auto|ts|python|ts,python>] [--python-
 code-scada state   [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--lang ...] [--python-path <dir>]... [--include-tests] [--json]
 code-scada diff    <base> [head] [--root <dir>] [--lang ...] [--python-path <dir>]... [--scope <dir>] [--tsconfig <path>] [--json] [--verbose] [--include-tests]
 code-scada report  --feature <s> --measures <s> [--notes <s>] [--actor <s>] [--url <url>] [--port <n>] [--root <dir>] [--lang ...] [--python-path <dir>]...
-code-scada activity --file <path> [--phase editing|saved|idle] [--session <id>] [--actor <name>] [--kind agent|human] [--root <dir>] [--url <url>] [--print-hook]
+code-scada activity [--file <path>] [--phase editing|saved|idle] [--stage thinking|planning|reading|coding|writing-test|running-test|verifying|blocked|done] [--summary <text>] [--targets <dir1,dir2>] [--session <id>] [--actor <name>] [--kind agent|human] [--root <dir>] [--url <url>] [--print-hook]
 code-scada-hook   [--file <path>] [--phase editing|saved|idle] [--session <id>] [--actor <name>] [--kind agent|human] [--root <dir>] [--tool <name>] [--ttl <ms>] [--timeout <ms>]
-code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--deliver none|new-tab|new-window|independent[:port]] [--no-activate] [--json]
+code-scada propose --file <path|-> [--root <dir>] [--url <url>] [--deliver none|new-tab|new-window|independent[:port]] [--no-activate] [--json] [--full|--include-raw]
 code-scada open    [--root <dir>] [--proposal <id|file>] [--new-window] [--independent [--port 0|<n>] [--readonly]] [--no-open] [--json] [--lang ...] [--python-path <dir>]...
                    [--scope <dir>]... [--config <path>] [--tsconfig <path>] [--include-tests]
 code-scada export  [--format md|json|mmd] [--out <file>] [--current [--base <ref>]] [--verbose] [--root <dir>] [--lang ...] [--python-path <dir>]...
@@ -239,15 +239,20 @@ code-scada mcp     [--root <dir>] [--scope <dir>]... [--config <path>] [--tsconf
 - **`state`**：一次性**只读**全量态快照：打印层态势、**全部存量告警（按规则分项 `counts.alertsByRule`）**、解析**诊断**与异变摘要后立即退出。不占端口、不挂 `fs.watch`、不弹浏览器。`--json` 的输出与 MCP `get_architecture_state` **同源**——存量红灯不会被误当成“本次异变”，`tsconfig` 别名没加载也绝不会伪装成干净仓库。无论告警多少，退出码**恒为 `0`**。
 - **`diff <base> [head]`**：纯内存对比两个 Git ref（省略 `head` 时与当前工作区对比），完全不碰工作区文件。
 - **`report`**：上报主观意图；自动探测匹配同仓库 `localRoot` 的运行中 `dev` 服务（触发大屏实时推送），未检测到则直接写用户级状态目录的 `journal.jsonl`。
-- **`activity`**：向匹配的可写 desktop/dev 服务上报实时编辑租约 `{ file, phase, sessionId, actor, kind }`；`--print-hook` 打印可直接粘贴的 `node dist/entry/hook-emit.js` Hook 命令，`--url` 直推指定服务。支持 `--file`、`--phase editing|saved|idle`、`--session`、`--actor`、`--kind agent|human`、`--root`、`--url`。
-- **`code-scada-hook`**：全局零依赖 Hook 垫片，直接调用 `dist/entry/hook-emit.js`；支持上述活动参数（另含 `--tool`、`--ttl`、`--timeout`）或通用 stdin Hook JSON；自动过滤读工具，异常 / 超时在 150ms 硬超时内静默 exit 0。
-- **`propose --file <path|->`**：保存一份声明式方案并**立即预演**（JSON 从文件读，`-` 表示 stdin）。默认只本地落盘并预演、**不抢占桌面端**（会话零抢占默认）；显式 `--deliver new-tab | new-window | independent[:port]` 才投送到后台新标签 / 新原生窗口 / 独立只读观察服务，`--url <url>` 保持向后兼容。打印拟增/改/删数量、**预演新增红灯与新环**、补丁幻觉自检警告与落地进度；`--json` 顶层自包含 `{ proposal, evaluation, progress, context, delivery }`。预演红灯再多也不改退出码（零门禁）。
+- **`activity`**：向匹配的可写 desktop/dev 服务上报实时编辑租约 `{ file, phase, sessionId, actor, kind }`，或上报 Agent 工作阶段 `{ stage, summary?, targets?, test?, proposalId? }`（纯内存 TTL；思考/规划等可只带 `--stage` 不带 `--file`，`done` 清除工作状态）。阶段含 `thinking/planning/reading/coding/running/writing-test/running-test/verifying/blocked/done`；默认 TTL 300000ms、上限 600000ms；仍不改结构图/告警。`--print-hook` 打印可直接粘贴的 `node dist/entry/hook-emit.js` Hook 命令，`--url` 直推指定服务。支持 `--file`、`--phase editing|saved|idle`、`--stage`、`--summary`、`--targets`、`--session`、`--actor`、`--kind agent|human`、`--root`、`--url`。
+- **`code-scada-hook`**：全局零依赖 Hook 垫片，直接调用 `dist/entry/hook-emit.js`；支持上述活动参数（另含 `--tool`、`--stage`、`--summary`、`--ttl`、`--timeout`）或通用 stdin Hook JSON；写入 `*.test.*` / `*.spec.*` / `tests/` 等测试文件时自动附加 `stage:"writing-test"` 与摘要；异常 / 超时在 150ms 硬超时内静默 exit 0。**P1 动作轨迹**：默认 `CODE_SCADA_HOOK_ACTIONS=writes` 只处理写工具；显式设 `reads` / `commands` / `all`（或逗号组合）才采读/搜、shell/测试命令动作（高频读/搜默认关闭）。shell 命令仅在**客户端**计算安全摘要：剥离前置 `KEY=VAL`，只留可执行程序 + 首个非 flag 子命令，flag/URL/凭据/路径全部丢弃，原始命令不发后端。
+- **`propose --file <path|->`**：保存一份声明式方案并**立即预演**（JSON 从文件读，`-` 表示 stdin）。默认只本地落盘并预演、**不抢占桌面端**（会话零抢占默认）；显式 `--deliver new-tab | new-window | independent[:port]` 才投送到后台新标签 / 新原生窗口 / 独立只读观察服务，`--url <url>` 保持向后兼容。打印拟增/改/删数量、**预演新增红灯与新环**、补丁幻觉自检警告与落地进度；`--json` 默认输出紧凑 summary-first 对象（`id/title/summary/proposal/ops/progress/warnings/virtualAlertsByRule/virtualAlertsTotal/delta/annotations/context/delivery`），不含 `virtualSnapshot` / `virtualProjection` / `overlay`；**这是对旧版全量 `--json` 默认输出的故意 breaking change**，旧消费方需显式加 `--full`（等价别名 `--include-raw`）才能取回完整旧结构 `{ proposal, evaluation, progress, context, delivery }`。预演红灯再多也不改退出码（零门禁）。
 - **`open [--root <dir>] [--proposal <id|file>]`**：把仓库（可带方案 id 或方案 JSON 文件）打开到匹配桌面端的后台新标签，不改变其当前焦点标签；`--new-window` 让 Electron 壳把新标签放到独立原生窗口。没有可达桌面端时退出码为 `2`。`--independent [--port 0|<n>] [--readonly]` 在本进程起独立观察服务（默认随机端口；`--readonly` 使所有非 GET/HEAD 请求返回 `403`），`--no-open` 不自动打开浏览器，`--json` 输出机器可读 `{ tabId, url, readonlyUrl, ... }`。
 - **`export`**：导出 Journal 历史记录、当刻异变（`--current`，可配 `--base <ref>`），或**确定性 Mermaid 图**（`--format mmd`）。Markdown/JSON 报告默认按 `(from, to)` 聚合为 `[value]` / `[type]` / `[value+type]` 并省去合法跨层噪声，传 `--verbose` 恢复跨层明细，头部附带采样边界与触及层分布。Mermaid 支持 `--level L1|L2|all|impact`（默认 `L1`）、`--layer <name>`（`L2` 必填）、`--direction LR|TB`、`--include-type-only`、`--include-external`、`--no-header`、`--max-nodes <n>`，以及 `--proposal active|none|<id>` 导出预演世界而非真实世界。
 - **`mcp`**：以 MCP stdio 服务运行（诊断日志全部走 `stderr`，`stdout` 只输出 JSON-RPC 帧）。省略 `--root` 时是**零扫描空态启动**，因此一个长驻 MCP 进程可同时服务多个项目与多个 git worktree——由 Agent 调用 `open_workspace` 切仓。
 - **大仓用法（`--scope` / `--tsconfig`）**：将 `--root` 指向项目根（保住 `tsconfig` 的 `paths`），再配合 `--scope <dir>`（可重复或逗号分隔）将采样限定到目标子树；如需指定特定配置文件可传 `--tsconfig <path>`（都不传时从 `--root` 向上查找并在 `.git` 处停止）。
 - **语言参数（`--lang` / `--python-path`）**：`--lang auto|ts|python|ts,python` 覆盖自动语言探测；`--python-path <dir>` 可重复或逗号分隔，用于追加相对 `--root` 的 Python 导入根，并参与 Git 快照缓存指纹隔离。
 - **退出码**：`0` 成功（无论存在多少架构告警）、`2` 参数 / `--root` / `--lang` 错误或 `open` 找不到可达桌面端、`1` 内部异常。
+
+### `propose` 返回体迁移说明（summary-first）
+
+- **CLI 故意 breaking**：`code-scada propose --json` 的默认返回值已从旧版完整 `{ proposal, evaluation, progress, context, delivery }` 收口为紧凑摘要；直接读取 `evaluation`（尤其 `virtualSnapshot` / `virtualProjection` / `overlay`）的旧消费方，必须在命令中显式加 `--json --full`（别名 `--json --include-raw`）才能恢复旧完整结构。评估、告警、环、文本输出、`HTTP /api/proposals*` 与 Web UI 均未改。
+- **MCP 契约**：`propose_changes` 默认返回 summary-first 摘要，并保留既有 MCP 顶层字段（`alertsRaised` / `alertsCleared` / `cyclesAdded` / `cyclesRemoved` 字符串别名、`activeProposalId`、`pushedTo` 以及 `context` / `delivery`）。`includeRaw:true` 返回的是**默认 summary + 上述 MCP 字段再追加完整 `evaluation`**（含 `virtualSnapshot` / `virtualProjection` / `overlay`，通常数百 KB），**不是回到旧 MCP 结构**，也不会丢掉摘要或 MCP 既有字段。HTTP `/api/proposals*` 仍原样返回完整 `evaluation`，不受本次 CLI/MCP 收口影响。
 
 ---
 
@@ -368,9 +373,9 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 | `open_workspace` | 打开/切换工作区：`root`（必填）、`projectType?`、`scope?`、`configPath?`、`tsconfigPath?`、`pythonPaths?`、`includeTests?`、`recordRecent?`（默认 `false`）、`actor?`、`display?: none\|new_tab\|new_window`（默认 `none`）。默认会话隔离；返回 `sessionId`、`workspaceId`、`attachedTo`、`desktopActiveUnchanged` 与 `delivery`。路径或配置非法时返回 `isError`，且**不破坏先前已打开的仓库**。 |
 | `get_architecture_state` | 先与磁盘刷新，再返回精简层态势、**全部存量告警及按规则分项计数（`counts.alertsByRule`）**、解析**诊断 `diagnostics`**（别名未加载 / Python 源码根失配）、当前 `StructuralDelta` 与方案摘要。 |
 | `report_change` | 将 `{ feature, measures, notes?, actor? }` 与当刻 `StructuralDelta` 绑定，追加进**用户级状态目录**的 `journal.jsonl`（对目标仓库零写入）。 |
-| `report_activity` | 上报当前 MCP 会话的内存编辑租约 `{ file, phase?, actor?, ttlMs?, tool? }`；短超时投送给同仓库可写 desktop/dev，返回 `{ ok: true, sessionId, matchedTabs, conflicts }`，服务未起时静默返回。 |
+| `report_activity` | 上报当前 MCP 会话的工作状态：编辑租约 `{ file, phase?, actor?, ttlMs?, tool? }`；长耗时阶段 `{ stage, summary?, targets?, test?, proposalId?, ttlMs? }`，`file` 仅绑定文件/测试文件，`stage` 可无 `file`（`thinking` / `planning` / `reading` / `coding` / `running` / `writing-test` / `running-test` / `verifying` / `blocked` / `done`；工作状态默认 TTL 300000ms、上限 600000ms，`done` 清除）。可选 `action:{ id?, tool?, status:'running'\|'ok'\|'error'\|'unknown', target?, commandSummary?, durationMs? }` 写入本次工作状态的动作轨迹（最近 20 条，按 id upsert；绝不填原始命令/输出/凭据）。短超时投送给同仓库可写 desktop/dev，返回 `{ ok: true, sessionId, matchedTabs, conflicts }`，服务未起时静默返回。 |
 | `export_mermaid` | 返回确定性 `.mmd` 文本：`level`、`layer?`、`direction?`、`includeTypeOnly?`、`includeExternal?`、`includeHeader?`、`maxNodes?`、`proposal?`（`active` / `none` / 方案 id）。 |
-| `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`actor?`、`summary?`、`ops`、`mode?: replace\|merge`、`activate?`、`target?: session\|new_tab\|new_window\|standalone\|tab:<id>`，默认 `session` 即不抢占桌面）；返回预演 `alertsRaised` / `alertsCleared` / `cyclesAdded`、补丁 `warnings`、落地 `progress`、`activeProposalId`、`context` 与 `delivery`。显式指定 target 才投送。 |
+| `propose_changes` | 保存方案并立刻预演（`id?`、`title`、`actor?`、`summary?`、`ops`、`mode?: replace\|merge`、`activate?`、`target?: session\|new_tab\|new_window\|standalone\|tab:<id>`，默认 `session` 即不抢占桌面；`includeRaw?: boolean` 默认 `false`）。**默认返回 summary-first 摘要**：`id/title/summary/proposal/ops/progress/warnings/virtualAlertsByRule/virtualAlertsTotal/delta/annotations/context/delivery`，并保留旧 MCP 顶层字段 `alertsRaised` / `alertsCleared` / `cyclesAdded` / `cyclesRemoved`、`activeProposalId` 与 `pushedTo`；不含 `virtualSnapshot` / `virtualProjection` / `overlay`。显式 `includeRaw:true` 时返回**该默认 summary + MCP 字段再追加完整 `evaluation`**（含 `virtualSnapshot` / `virtualProjection` / `overlay`，通常数百 KB），**不是旧 MCP 结构**且不替换摘要字段。显式指定 target 才投送。 |
 | `clear_proposal` | 退出预演；带 `{ id, delete: true }` 时连同方案文件一起删除。`target?` 默认 `session`（只清理本会话）；显式 `target="tab:<id>"` 才同步清理指定桌面标签。 |
 
 ---
@@ -384,6 +389,7 @@ curl -X POST http://127.0.0.1:6205/api/journal \
 | **主动上报（Hook / 原生插件 / MCP `report_activity` / CLI `activity`）** | 每个会话持唯一主光标租约；写前 `editing`（默认 TTL 25s）、写后 `saved`（默认 TTL 6s）、结束 `idle` 立即清空；显式 `ttlMs` 上限 60s。 | 彩色光标 + 会话 / Agent 名。多会话同时写同一文件自动变红并显示 `⚡ 冲突`，顶栏同步更新冲突计数。 |
 | **Watcher 零配置补集归因** | 无需挂 Hook：当前打开标签的采样源码落盘瞬间显示 8 秒绿色 `本地/人工` 光标；3s 内已被 Agent / 人工认领或单批 >5 文件（写入风暴抑制）自动跳过。 | 无需任何宿主接入即可看到绿色 `本地/人工` 光标。 |
 
+- **Agent 工作带**：画布左下角实时显示每个会话的公开工作阶段：`thinking`（思考中）/ `planning`（规划中）/ `reading`（读代码）/ `coding`（写实现）/ `running`（执行命令）/ `writing-test`（TEST·写测试）/ `running-test`（跑测试）/ `verifying`（验证中）/ `blocked`（阻塞），并显示 `actor`、`summary`、关联 `targets`/测试文件与可选 `proposalId`。**动作轨迹**：每次编辑/测试/读/搜/命令在对应工作状态内追加最近 20 条 action（`id/tool/status/target/commandSummary/durationMs/startedAtMs`）；工作带行内“最近 N 步”可展开逐条（…运行 / ✓成功 / ✖失败 / ?超时未知）、工具/目标/安全命令摘要/耗时。`writing-test`/`running-test` 的会话光标附加 `TEST` 徽标；`test:{status:"running|passed|failed",passed?,failed?,total?}` 显示测试进度/通过/失败。测试文件即使未被采样（`includeTests:false`）也能在工作带显示；工作状态只属 `activity` 内存通道，不改结构快照、告警或冲突口径。`summary` 应是 Agent 主动上报的一句话公开进度，SCADA 不读取私密思维链；`stage:"done"` 或 TTL 到期自动消失。**Windows Hook 开销实测**（Node v24.12.0，编译产物 `dist/entry/hook-emit.js`，无运行中服务快速 fail-open，默认 `writes`，25 次）：min 63ms / median 69.8ms / p95 84.1ms / max 91.6ms；高频读/搜/命令动作默认关闭，按需显式启用 `CODE_SCADA_HOOK_ACTIONS`，避免拖慢日常编辑 Hook。
 - **画布行为**：L1 自动折叠贴到所属层块并显示 `actor · filename`；L2 / 全景精准贴到文件块。Agent 按 `sessionId` 稳定分配 6 色之一，人工 / 本地为绿色，同文件并发写为红色并带 `⚡ 冲突`。
 - **顶栏开关**：`光标`（`ActivityToggle`）一键开关整个叠加层（关闭显示 `光标关`；活跃显示 `编辑中 N` / `编辑中 N · ⚡ 冲突 M`）。关闭或空闲时保持 **0 光标 DOM / 0 `pan/zoom/resize` 视口监听 / 0 rAF / 0 定时器**。
 - **1 行实测命令**：先用 `pnpm desktop` 或 `code-scada dev` 打开目标仓库并确保 `code-scada-hook` 已在 PATH（见下文），再执行：
@@ -401,6 +407,8 @@ code-scada-hook --phase editing --file /path/to/your-repo/src/app.ts --session d
 #### ① Claude Code / 兼容 Claude Code Hook 协议宿主（`settings.json` / `hooks.json`）
 
 加入 `PreToolUse` + `PostToolUse` 两条命令。`code-scada-hook` 从 stdin 读取通用 Hook JSON，按 `/(edit|write|patch|create|replace|str_replace|multiedit)/i` 自动过滤读工具，并把 `Pre*` 映射为 `editing`、`Post*` 映射为 `saved`。未全局 link CLI 时，把 `code-scada-hook` 换成 `node /path/to/Code_Scada/packages/cli/dist/entry/hook-emit.js`。
+
+> **P1 动作轨迹开关**：默认 `CODE_SCADA_HOOK_ACTIONS=writes` 只走写文件 Hook（保持最低开销）。要看到读/搜/命令/测试执行，需把宿主 matcher 扩到这些工具并在服务环境显式设置 `CODE_SCADA_HOOK_ACTIONS=reads` / `commands` / `all`；Windows 每次 command Hook 约多一次 Node 进程启动（实测 63–92ms），高频读/搜建议保持关闭或改用 DSH 进程内插件。动作按宿主 `tool_use_id` 配对；无 id 时只在 post 记录完成事件，不伪造 running→ok 配对。
 
 ```json
 {
@@ -503,10 +511,12 @@ export function apply(ctx) {
 
 若已安装 `@deepseek-ai/dsh-hooks-claude-code`，也可直接复用 ① 的 `hooks.json`。
 
+> **P1 说明**：上面的 DSH 示例插件只上报写文件的光标/阶段；`emitActivityOnce` 已支持 `stage`、`summary`、`routeFile` 与 `action:{id,tool,status,target?,commandSummary?,durationMs?}`，需要读/搜/命令动作时在插件的 `tools/pre-execute` / `tools/result` 用 `WeakMap` 按 invocation 生成稳定 id 并传入这些字段，同时用 `CODE_SCADA_HOOK_ACTIONS`（默认 `writes`，可设 `reads`/`commands`/`all`）控制采集开关。当前仓库不单独分发 DSH 插件文件，示例即文档模板。
+
 #### ④ 任意脚本 / MCP 客户端
 
-- **显式 CLI 参数**：`code-scada-hook --phase editing|saved|idle --file <FILE> --session <ID> --actor <NAME> --root <DIR>`（另支持 `--kind agent|human`、`--tool <NAME>`、`--ttl <MS>`、`--timeout <MS>`）。
-- **MCP 工具**：直接调用第 7 个工具 `report_activity`（参数 `{ file, phase?, actor?, ttlMs?, tool? }`）；已运行的旧 MCP 会话需重启一次以加载该工具。
+- **显式 CLI 参数**：`code-scada-hook --phase editing|saved|idle --file <FILE> --session <ID> --actor <NAME> --root <DIR>`（另支持 `--kind agent|human`、`--tool <NAME>`、`--stage <阶段>`、`--summary <文本>`、`--ttl <MS>`、`--timeout <MS>`）。无文件工作阶段直接走 CLI：`code-scada activity --stage thinking --summary "确认颜色来源" --targets packages/web/src/graph/styles.ts --actor "Agent-A" --session demo-1 --root <DIR>`。
+- **MCP 工具**：直接调用第 7 个工具 `report_activity`：编辑文件传 `{ file, phase?, actor?, ttlMs?, tool? }`；思考/测试阶段传 `{ stage:"thinking", summary:"确认颜色来源", targets:["..."], proposalId? }` 或 `{ stage:"writing-test", file:"src/a.test.ts", summary:"补测试", test:{status:"failed",passed:11,failed:2} }`，完成后传 `{ stage:"done" }`。已运行的旧 MCP 会话需重启一次以加载新 schema。
 
 ### 看不到光标时的 4 步排查清单
 
@@ -538,8 +548,8 @@ export function apply(ctx) {
 | `GET` | `/api/diff?base=<ref>&head=<ref>&includeGraph=1` | 纯内存版本结构对比；`includeGraph=1` 附带 head 侧快照/投影/告警供画布渲染 |
 | `GET` | `/api/journal` | 查询 `journal.jsonl` 中的历史意图与异变记录 |
 | `POST` | `/api/journal` | 上报 `{ feature, measures, notes?, actor? }` 并自动绑定当刻 `StructuralDelta`（返回 `201`） |
-| `GET` | `/api/activity?tab=<id>` | 标签的纯内存活动快照 `{ tabId, leases, conflicts, recent }`；只读模式允许 |
-| `POST` | `/api/activity` | 上报 `{ sessionId, actor, file, phase, kind?, tool?, root?, ttlMs? }`（可带 `?tab=<id>`）；解析目标标签并返回 `{ matchedTabs, conflicts }`；`phase: "idle"` 释放租约；只读模式返回 `403` |
+| `GET` | `/api/activity?tab=<id>` | 标签的纯内存活动快照 `{ tabId, leases, conflicts, recent, work? }`；`work` 为 Agent 工作阶段数组（无工作状态时省略），每项可含 `actions`（最近 20 条动作轨迹）；只读模式允许 |
+| `POST` | `/api/activity` | 上报编辑租约 `{ sessionId, actor, file, phase, kind?, tool?, root?, ttlMs? }` 或工作阶段 `{ sessionId, actor, stage, summary?, targets?, test?, proposalId?, action?, file?, root?, ttlMs? }`（可带 `?tab=<id>`）；`action={id?,tool?,status:'running'|'ok'|'error'|'unknown',target?,commandSummary?,durationMs?}` 追加/更新该会话动作轨迹（按 id upsert，最多 20 条）；解析目标标签并返回 `{ matchedTabs, conflicts }`；`phase: "idle"` 释放租约，`stage:"done"` 清除工作状态；只读模式返回 `403` |
 | `GET` | `/api/export?format=md\|json&scope=journal\|current&base=<ref>` | 导出 Markdown 或 JSON 报告（带附件下载头） |
 | `GET` | `/api/export?format=mmd&level=L1\|L2\|all\|impact&layer=<name>&proposal=active\|none\|<id>&meta=1` | 导出确定性 `.mmd`（`text/plain` + 附件头）；`meta=1` 返回 JSON 指标（`code`、节点/边/行数、`estimatedTokens`、`truncated`）供浮层实时预览 |
 | `GET` | `/api/proposals` | `{ activeId, proposals }` — 方案摘要（计数 + 是否激活） |

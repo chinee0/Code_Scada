@@ -12,20 +12,29 @@
  */
 
 import cytoscape from 'cytoscape';
-import type { Core, ElementDefinition } from 'cytoscape';
+import type { Core } from 'cytoscape';
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { GraphModel } from '../graph/model';
 import type { ActivityStore } from '../session/activity-store';
-import { DIMENSIONS, applyEdgeRoute, buildElements } from '../graph/elements';
+import {
+  captureViewportAnchor,
+  patchGraphElements,
+  preserveViewportAnchor,
+  replaceGraphElements,
+} from '../graph/canvas-sync';
+import { DIMENSIONS } from '../graph/elements';
 import { MAX_ZOOM, MIN_ZOOM, attachViewportControls, zoomAroundCenter } from './viewport';
 import { GRAPH_STYLES } from '../graph/styles';
 import { createLayoutWorker, fallbackLayout } from '../graph/layout';
 import type { EdgeRoute, LayoutDirection, LayoutRequest, LayoutResponse, Point } from '../graph/layout';
+import { CanvasViewportState, viewContextKey } from '../graph/viewport-policy';
+import { AgentWorkRail } from './AgentWorkRail';
 import { CursorOverlay } from './CursorOverlay';
 
 interface CanvasProps {
   readonly graph: GraphModel;
+  readonly viewKey: string;
   readonly selectedId: string | null;
   readonly direction: LayoutDirection;
   readonly onSelectNode: (id: string) => void;
@@ -103,14 +112,18 @@ function applyFocus(cy: Core, id: string | null): void {
   });
 }
 
-export function Canvas({ graph, selectedId, direction, onSelectNode, onBackground, activityStore, showCursors, showCrossWorktree = true }: CanvasProps) {
+export function Canvas({ graph, viewKey, selectedId, direction, onSelectNode, onBackground, activityStore, showCursors, showCrossWorktree = true }: CanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const requestSeq = useRef(0);
   const focusedRef = useRef<string | null>(null);
+  const lastOperatedLeafRef = useRef<string | null>(null);
   const selectedRef = useRef<string | null>(selectedId);
   selectedRef.current = selectedId;
+  const viewportStateRef = useRef(new CanvasViewportState());
+  const lastGraphRef = useRef<GraphModel | null>(null);
+  const lastRoutesRef = useRef<Readonly<Record<string, EdgeRoute>>>({});
 
   const handlers = useRef({ onSelectNode, onBackground });
   handlers.current = { onSelectNode, onBackground };
@@ -172,6 +185,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
       const id = String(event.target.id());
       // 容器被点到也算"聚焦它这一块"，不是错误操作。
       focusedRef.current = id;
+      lastOperatedLeafRef.current = event.target.isParent() ? null : id;
       applyFocus(cy, id);
       handlers.current.onSelectNode(id);
     });
@@ -196,11 +210,30 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
     };
   }, [dispatchViewport, syncViewportAttachment]);
 
-  // 布局：只依赖 graph 与方向。
+  // 同视图同拓扑只 patch；拓扑变化才重排，叶子锚点保视口；空图不消耗首屏 fit。
   useEffect(() => {
     const cy = cyRef.current;
     if (cy === null) return undefined;
-
+    const plan = viewportStateRef.current.begin(graph, viewContextKey(viewKey, direction));
+    if (plan.mode === 'patch') {
+      patchGraphElements(cy, graph, selectedRef.current, lastRoutesRef.current);
+      lastGraphRef.current = graph;
+      return undefined;
+    }
+    if (plan.mode === 'empty') {
+      requestSeq.current += 1;
+      cy.elements().remove();
+      focusedRef.current = null;
+      lastGraphRef.current = graph;
+      lastRoutesRef.current = {};
+      return undefined;
+    }
+    const anchor = plan.contextChanged
+      ? null
+      : captureViewportAnchor(cy, lastGraphRef.current ?? graph, graph, [
+          selectedRef.current,
+          lastOperatedLeafRef.current,
+        ]);
     requestSeq.current += 1;
     const request: LayoutRequest = {
       requestId: requestSeq.current,
@@ -224,38 +257,13 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
       positions: Readonly<Record<string, Point>>,
       routes: Readonly<Record<string, EdgeRoute>> = {},
     ): void => {
-      cy.elements().remove();
       focusedRef.current = null;
-      if (graph.nodes.length === 0) return;
-
-      const elements = buildElements(
-        graph,
-        positions,
-        selectedRef.current,
-        routes,
-      ) as unknown as ElementDefinition[];
-      cy.add(elements);
-      // 关键：只有所有节点（含 compound 父容器）都可平移，左键按在图元上才穿透成平移画布。
-      // 单击不拖动时 tap 仍然照常触发选中/下钻，语义不变。
-      cy.elements().panify();
-
-      // 把 elk 算好的避障折点逐条套到边上：有路由就走 round-segments，没有就退回 taxi。
-      for (const edge of graph.edges) {
-        // 自环没有可用路由（零向量），走 styles 里的平滑自环
-        if (edge.source === edge.target) continue;
-        const route = routes[edge.id];
-        if (route === undefined) continue;
-        const source = positions[edge.source];
-        const target = positions[edge.target];
-        if (source === undefined || target === undefined) continue;
-        applyEdgeRoute(cy.getElementById(edge.id), route, source, target);
-      }
-      cy.style()
-        .selector('edge')
-        .style({ 'taxi-direction': direction === 'RIGHT' ? 'rightward' : 'downward' })
-        .update();
-      cy.layout({ name: 'preset', fit: false }).run();
-      cy.fit(undefined, 56);
+      replaceGraphElements({ cy, graph, positions, routes, selectedId: selectedRef.current, direction });
+      if (viewportStateRef.current.pendingInitialFit || anchor === null) cy.fit(undefined, 56);
+      else preserveViewportAnchor(cy, anchor);
+      viewportStateRef.current.commit(plan.signature, graph.nodes.length);
+      lastGraphRef.current = graph;
+      lastRoutesRef.current = routes;
       for (const sync of layoutSyncRef.current) sync();
     };
 
@@ -294,7 +302,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
       worker.removeEventListener('error', onError);
       worker.removeEventListener('messageerror', onError);
     };
-  }, [graph, direction]);
+  }, [graph, viewKey, direction]);
 
   // 高亮：只依赖 selectedId，不碰布局与视口。
   useEffect(() => {
@@ -356,6 +364,7 @@ export function Canvas({ graph, selectedId, direction, onSelectNode, onBackgroun
         enabled={showCursors}
         showCrossWorktree={showCrossWorktree}
       />
+      <AgentWorkRail store={activityStore} enabled={showCursors} />
     </>
   );
 }
